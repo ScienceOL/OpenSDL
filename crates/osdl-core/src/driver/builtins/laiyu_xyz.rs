@@ -13,10 +13,41 @@ use crate::driver::util::modbus_rtu;
 use crate::protocol::DeviceCommand;
 use std::collections::HashMap;
 
-/// Register addresses (from hardware datasheet).
+/// Register map, transcribed from 《步进电机B系列产品手册》(深圳市俏优灵科技).
+///
+/// **位置模式地址区** (the block we drive):
+///   0x0010 目标步数 高位
+///   0x0011 目标步数 低位
+///   0x0012 保留 —— 写入无效，必须跳过
+///   0x0013 速度           单位 rpm
+///   0x0014 加速与减速度    单位 rpm/s
+///   0x0015 精度           单位 步（实际步数与目标步数相差 ≤ 精度才报到位）
+///   0x0016 到位状态
+///
+/// 速度模式地址区在 0x0100..0x0106，布局相同；本 codec 只用位置模式。
+///
+/// 0x0000 状态: 0 待机/到位, 1 运行, 2 碰撞停, 3 正光电停, 4 反光电停。
+/// 0x0006 使能, 0x000F 归零指令（写入值 = 归零速度）, 0x000E 单圈绝对值归零。
+///
+/// 设备参数区：0xE000 设备地址, 0xE003 每圈脉冲数, 0xE004 限位开关使能,
+/// 0xE007 默认速度 / 0xE008 默认加速度 / 0xE009 默认精度（上电时拷给 0x0013..0x0015）。
 const REG_STATUS: u16 = 0x0000;
 const REG_TARGET_HIGH: u16 = 0x0010;
+const REG_SPEED: u16 = 0x0013;
+const REG_ACCEL: u16 = 0x0014;
+const REG_PRECISION: u16 = 0x0015;
+/// 手册称「到位状态」：当 |实际步数 − 目标步数| ≤ 精度时置位。
+///
+/// ⚠️ 实机（2026-11-25，三个轴都验证过）**写 1 会触发运动**，空闲时读回 0。
+/// 也就是说这版固件把它兼作了启动触发。写 1 启动是可用行为，不要改；
+/// 但**读值不能用来判断是否到位** —— 判断到位请看 `REG_STATUS == 0`
+/// 配合本驱动的 precision 设置。
 const REG_START: u16 = 0x0016;
+
+/// 使能位。手册：「0 为失能，1 为使能，默认为 1」。
+///
+/// ⚠️ 实机读回恒为 0，即使三个轴都能正常运动 —— **写有效、读不可信**。
+/// 不要用 `read_reg(0x0006)` 的结果判断驱动器是否已使能，会误判成"失能"。
 const REG_ENABLE: u16 = 0x0006;
 const REG_ZERO_CMD: u16 = 0x000F;
 
@@ -67,7 +98,7 @@ pub fn encode(config: &LaiyuXyzConfig, cmd: &DeviceCommand) -> Result<Vec<u8>, S
         }
 
         "move_to_position" => {
-            // Write 5 registers: target_high, target_low, speed, accel, precision
+            // 写 0x0010..0x0015 共 6 个寄存器（0x0012 是保留位，占位写 0）
             let position = cmd
                 .params
                 .get("position")
@@ -78,12 +109,12 @@ pub fn encode(config: &LaiyuXyzConfig, cmd: &DeviceCommand) -> Result<Vec<u8>, S
                 .params
                 .get("speed")
                 .and_then(|v| v.as_u64())
-                .unwrap_or(2000) as u16;
+                .unwrap_or(10) as u16;
             let accel = cmd
                 .params
                 .get("acceleration")
                 .and_then(|v| v.as_u64())
-                .unwrap_or(500) as u16;
+                .unwrap_or(100) as u16;
             let precision = cmd
                 .params
                 .get("precision")
@@ -94,7 +125,21 @@ pub fn encode(config: &LaiyuXyzConfig, cmd: &DeviceCommand) -> Result<Vec<u8>, S
             let pos_high = (pos_u32 >> 16) as u16;
             let pos_low = (pos_u32 & 0xFFFF) as u16;
 
-            let values = vec![pos_high, pos_low, speed, accel, precision];
+            // 0x0010..0x0015 一次写完。注意 0x0012 是手册里的「保留」寄存器，
+            // 必须占位写 0 —— 跳过一个寄存器会让后面三项整体错位一格：
+            // speed 落进保留位、accel 落进速度位、precision 落进加速度位，
+            // 真正的精度寄存器（0x0015）则永远收不到值。
+            let values = vec![
+                pos_high,  // 0x0010 目标步数高位
+                pos_low,   // 0x0011 目标步数低位
+                0u16,      // 0x0012 保留（占位）
+                speed,     // 0x0013 速度 (rpm)
+                accel,     // 0x0014 加减速度 (rpm/s)
+                precision, // 0x0015 精度 (步)
+            ];
+            debug_assert_eq!(REG_SPEED, REG_TARGET_HIGH + 3);
+            debug_assert_eq!(REG_ACCEL, REG_TARGET_HIGH + 4);
+            debug_assert_eq!(REG_PRECISION, REG_TARGET_HIGH + 5);
             Ok(modbus_rtu::build_write_multiple(
                 config.slave_id,
                 REG_TARGET_HIGH,
@@ -155,7 +200,7 @@ pub fn decode(config: &LaiyuXyzConfig, bytes: &[u8]) -> Option<HashMap<String, s
                 let pos_high = registers[1];
                 let pos_low = registers[2];
                 let speed = registers[3] as i16; // signed
-                let current = registers[5];
+                let current = registers[5] as i16; // 有符号：负电流会读成 65535
 
                 // Reconstruct signed 32-bit position
                 let position = ((pos_high as u32) << 16 | pos_low as u32) as i32;
@@ -174,7 +219,7 @@ pub fn decode(config: &LaiyuXyzConfig, bytes: &[u8]) -> Option<HashMap<String, s
                 props.insert("position_steps".into(), serde_json::json!(position));
                 props.insert("position_mm".into(), serde_json::json!(mm));
                 props.insert("speed".into(), serde_json::json!(speed));
-                props.insert("current_ma".into(), serde_json::json!(current));
+                props.insert("current_ma".into(), serde_json::json!(current as i32));
             }
         }
         0x06 | 0x10 => {
@@ -310,6 +355,33 @@ mod tests {
         assert_eq!(bytes[1], 0x10); // write multiple
         assert_eq!(bytes[2], 0x00);
         assert_eq!(bytes[3], 0x10); // REG_TARGET_HIGH
+    }
+
+    /// 位置模式寄存器块必须连续覆盖 0x0010..0x0015，其中 0x0012 是手册里的
+    /// 「保留」位。少写一个寄存器会让 speed/accel/precision 整体错位一格，
+    /// 表现为「speed 参数没反应、acceleration 变成速度」——2026-11-25 实机踩过。
+    #[test]
+    fn test_move_to_position_writes_six_registers_including_reserved() {
+        let config = x_config();
+        let cmd = make_cmd(
+            "move_to_position",
+            serde_json::json!({
+                "position": 4096, "speed": 10, "acceleration": 100, "precision": 50
+            }),
+        );
+        let bytes = encode(&config, &cmd).unwrap();
+        assert_eq!(bytes[0], 1, "slave");
+        assert_eq!(bytes[1], 0x10, "FC10 write multiple");
+        assert_eq!(&bytes[2..4], &[0x00, 0x10], "起始地址 0x0010");
+        assert_eq!(&bytes[4..6], &[0x00, 0x06], "写 6 个寄存器");
+        assert_eq!(bytes[6], 12, "字节数 12");
+        let regs = &bytes[7..19];
+        assert_eq!(&regs[0..2], &[0x00, 0x00], "0x0010 目标高位");
+        assert_eq!(&regs[2..4], &[0x10, 0x00], "0x0011 目标低位 = 4096");
+        assert_eq!(&regs[4..6], &[0x00, 0x00], "0x0012 保留，必须写 0");
+        assert_eq!(&regs[6..8], &[0x00, 0x0A], "0x0013 速度 = 10 rpm");
+        assert_eq!(&regs[8..10], &[0x00, 0x64], "0x0014 加减速度 = 100 rpm/s");
+        assert_eq!(&regs[10..12], &[0x00, 0x32], "0x0015 精度 = 50 步");
     }
 
     #[test]

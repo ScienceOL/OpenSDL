@@ -194,7 +194,26 @@ pub fn decode(config: &SopaConfig, bytes: &[u8]) -> Option<HashMap<String, serde
     // Parse status/error code: first byte of data_region.
     // Binary codes 0x00-0x0F map to error states, ASCII hex digits also accepted.
     if !data_region.is_empty() {
-        let code_byte = data_region[0];
+        // 手册 5.10.1：状态字节由「两个」字节组成，第一个恒为 0x06，
+        // 第二个才是错误码。实机印证：HE 之后回 (06, 0A) = 命令已开始执行，
+        // query_tip 之后回 (06, 00) = 无错误。
+        // 帧布局（2026-11-25 实机受控实验确认）：
+        //   / <addr_byte> <0x06> <错误码> <data…> E <crc>
+        // 第一个数据字节恒为 0x06（手册 5.10.1 的「状态由两字节组成」），
+        // 第二个才是错误码。证据：故意发无效指令 `ZZ` → 该字节变 0x04
+        // （手册 04h = 无效的指令）；发 `HE` 初始化 → 该字节为 0x00
+        // （手册 00h = 无错误 = 初始化成功）。
+        // ASCII 地址帧（'/4…'）没有这个 0x06 前缀，错误码仍在首字节。
+        // 只有以 0x06 开头的数据区才是状态帧。二进制的**数据**应答（枪头
+        // 'T0'、`Q18` 的 `l0` 等）同样满足 frame[1] <= 0x0F，不加这个判据
+        // 就会把它们的第二个字节当成错误码：'0'(0x30) → no_error，
+        // '3'(0x33) → overload 之类的假报警。
+        let is_binary_status = frame[1] <= 0x0F && data_region.len() >= 2 && data_region[0] == 0x06;
+        let code_byte = if is_binary_status {
+            data_region[1]
+        } else {
+            data_region[0]
+        };
         let code = if code_byte <= 0x0F {
             // Binary status code
             Some(code_byte as u32)
@@ -206,17 +225,32 @@ pub fn decode(config: &SopaConfig, bytes: &[u8]) -> Option<HashMap<String, serde
         };
 
         if let Some(c) = code {
+            // 错误码表见《SOPA气体置换式移液器 SC-STxxx 使用说明书》5.10.2。
+            // 注意 06h 在手册里是「保留」，不是 not_initialized；
+            // 0Ah 是「开始执行命令」（不是错误），0Dh 才是空吸。
             let status_str = match c {
-                0 => "no_error",
-                1 => "action_incomplete",
-                2 => "not_initialized",
-                3 => "overload",
-                4 => "invalid_command",
-                5 => "lld_fault",
-                6 => "not_initialized",
-                0xA => "plunger_overload",
-                0xD => "air_aspirate",
-                0xE => "needle_block",
+                0x00 => "no_error",
+                0x01 => "previous_action_incomplete",
+                0x02 => "not_initialized",
+                0x03 => "overload",
+                0x04 => "invalid_command",
+                0x05 => "lld_fault",
+                0x06 => "reserved_06", // 手册未定义
+                0x07 => "timeout",
+                0x08 => "command_failed",
+                0x09 => "command_buffer_overflow",
+                0x0A => "command_started",
+                0x0B => "tip_lost",
+                0x0C => "not_registered",
+                0x0D => "air_aspirate",
+                0x0E => "needle_block",
+                0x0F => "reserved_0f",
+                0x10 => "foam",
+                0x11 => "volume_exceeds_tip",
+                0x12 => "pressure_out_of_range",
+                0x13 => "under_aspirate",
+                0x14 => "dry_dispense",
+                0x15 => "dispense_blocked",
                 _ => "unknown",
             };
             props.insert("status".into(), serde_json::json!(status_str));
@@ -431,9 +465,49 @@ mod tests {
     #[test]
     fn test_decode_binary_status_code() {
         let config = default_config();
-        // Binary address 0x04, binary status 0x06 = not_initialized
-        let response = b"/\x04\x06\x0A0\x00\x00\x00\x00\x00\x00E\xB8";
-        let props = decode(&config, response).unwrap();
-        assert_eq!(props["status"], "not_initialized");
+        // 实机 `HE` 初始化应答：状态两字节 (06h, 00h) → 00h = 无错误，初始化成功
+        let he_ok = b"/\x04\x06\x000\x00\x00\x00\x00\x00\x00E\xAE";
+        let props = decode(&config, he_ok).unwrap();
+        assert_eq!(props["status"], "no_error");
+
+        // 实机 `ZZ`（无效指令）应答：错误码 04h = invalid_command
+        let bad = b"/\x04\x06\x040\x00\x00\x00\x00\x00\x00E\xB2";
+        let props = decode(&config, bad).unwrap();
+        assert_eq!(props["status"], "invalid_command");
+    }
+
+    /// 二进制地址的**数据**应答没有状态码。它们的第二个字节若是 ASCII 十六进制
+    /// 字符（'0'、'3' …），只按 `frame[1] <= 0x0F` 判断就会把它误当错误码：
+    /// '0' → no_error，'3' → overload。2026-12-07 在实机帧上复现过。
+    #[test]
+    fn test_decode_binary_data_frame_yields_no_status() {
+        let config = default_config();
+
+        // 实机 `Q28` 枪头查询应答：/ 04 'T' '0' …
+        let tip_absent = b"/\x04T0\x00\x00\x00\x00\x00\x00\x00E\xFC";
+        let props = decode(&config, tip_absent).unwrap();
+        assert_eq!(props["tip_present"], false);
+        assert!(
+            !props.contains_key("status"),
+            "数据帧不该解出状态码，实际 = {:?}",
+            props.get("status")
+        );
+
+        // 实机 `Q18` 数据应答：2f 04 6c 30 …（'l' '0'）
+        let q18 = b"/\x04l0\x00\x00\x00\x00\x00\x00\x00E\x14";
+        let props = decode(&config, q18).unwrap();
+        assert!(
+            !props.contains_key("status"),
+            "数据帧不该解出状态码，实际 = {:?}",
+            props.get("status")
+        );
+
+        // 第二个字节是 '3' 的数据帧：绝不能报 overload
+        let would_be_overload = b"/\x04V3.2\x00\x00\x00\x00\x00\x00E\x00";
+        let props = decode(&config, would_be_overload).unwrap();
+        assert_ne!(
+            props.get("status").map(|v| v.as_str().unwrap_or("")),
+            Some("overload")
+        );
     }
 }

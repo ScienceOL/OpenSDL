@@ -25,15 +25,18 @@ devices:
               type: integer
               minimum: 1
               maximum: 10000
-              default: 2000
+              default: 10
+              description: Motor speed in rpm, not mm/s (linear speed = rpm * lead / 60; X/Y lead 80 mm, Z lead 5 mm)
             acceleration:
               type: integer
               minimum: 1
               maximum: 5000
-              default: 500
+              default: 100
+              description: Acceleration and deceleration in rpm/s
             precision:
               type: integer
               default: 50
+              description: In-position tolerance in steps
 
       - action_name: start_motion
         description: Trigger motion after setting target position
@@ -80,10 +83,16 @@ devices:
               type: integer
             speed:
               type: integer
-              default: 2000
+              minimum: 1
+              maximum: 10000
+              default: 10
+              description: Motor speed in rpm, not mm/s (linear speed = rpm * lead / 60; X/Y lead 80 mm, Z lead 5 mm)
             acceleration:
               type: integer
-              default: 500
+              minimum: 1
+              maximum: 5000
+              default: 100
+              description: Acceleration and deceleration in rpm/s
       - action_name: start_motion
         description: Trigger motion
       - action_name: enable
@@ -126,10 +135,16 @@ devices:
               type: integer
             speed:
               type: integer
-              default: 2000
+              minimum: 1
+              maximum: 10000
+              default: 10
+              description: Motor speed in rpm, not mm/s (linear speed = rpm * lead / 60; X/Y lead 80 mm, Z lead 5 mm)
             acceleration:
               type: integer
-              default: 500
+              minimum: 1
+              maximum: 5000
+              default: 100
+              description: Acceleration and deceleration in rpm/s
       - action_name: start_motion
         description: Trigger motion
       - action_name: enable
