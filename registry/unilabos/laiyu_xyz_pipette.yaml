@@ -50,6 +50,8 @@ devices:
               type: boolean
               default: true
 
+      - action_name: stop
+        description: Emergency stop (writes 0 to 0x0004; verified on hardware 2026-12-08)
       - action_name: home
         description: Execute homing sequence (return to zero)
 
@@ -102,6 +104,8 @@ devices:
           properties:
             enable:
               type: boolean
+      - action_name: stop
+        description: Emergency stop (writes 0 to 0x0004; verified on hardware 2026-12-08)
       - action_name: home
         description: Execute homing sequence
 
@@ -154,6 +158,8 @@ devices:
           properties:
             enable:
               type: boolean
+      - action_name: stop
+        description: Emergency stop (writes 0 to 0x0004; verified on hardware 2026-12-08)
       - action_name: home
         description: Execute homing sequence
 
@@ -238,3 +244,9 @@ devices:
     status_types:
       - status
       - tip_present
+      # Q18 返回的是「增量」（increments），不是 µL —— 换算系数随型号/校准变化，
+      # 2026-12-08 实测这台 ≈3.14 增量/µL，但 Q18 的原点语义仍待厂商确认，
+      # 所以这里只暴露原始增量，不做 µL 换算。
+      - position_increments
+      # V 返回 ASCII 首字段 'V' + 二进制版本字节（实测 `V\x06I` → "0649"）。
+      - firmware

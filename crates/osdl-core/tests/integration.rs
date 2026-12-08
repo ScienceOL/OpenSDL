@@ -471,6 +471,8 @@ fn test_laiyu_xyz_registry_load() {
     assert!(names.contains(&"start_motion"));
     assert!(names.contains(&"enable"));
     assert!(names.contains(&"home"));
+    // 手册 0x0004 急停；2026-12-08 实机验证有效
+    assert!(names.contains(&"stop"));
 }
 
 #[test]

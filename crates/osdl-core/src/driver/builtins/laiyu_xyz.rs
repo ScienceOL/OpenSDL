@@ -13,42 +13,54 @@ use crate::driver::util::modbus_rtu;
 use crate::protocol::DeviceCommand;
 use std::collections::HashMap;
 
-/// Register map, transcribed from 《步进电机B系列产品手册》(深圳市俏优灵科技).
+/// Register map, transcribed from 《步进电机B系列产品手册》(深圳市俏优灵科技) and
+/// then **corrected against real hardware** (2026-12-08, see
+/// `docs/notes/2026-12-08-laiyu-sopa-ground-truth.md`).
 ///
 /// **位置模式地址区** (the block we drive):
 ///   0x0010 目标步数 高位
 ///   0x0011 目标步数 低位
-///   0x0012 保留 —— 写入无效，必须跳过
-///   0x0013 速度           单位 rpm
+///   0x0012 保留 —— 写入无效，必须占位写 0（跳位会让后面整体错一格）
+///   0x0013 速度           单位 rpm（实测 1:1 生效）
 ///   0x0014 加速与减速度    单位 rpm/s
 ///   0x0015 精度           单位 步（实际步数与目标步数相差 ≤ 精度才报到位）
-///   0x0016 到位状态
+///   0x0016 到位状态       手册**没有这一行**，实机存在（见 `REG_IN_POSITION`）
 ///
-/// 速度模式地址区在 0x0100..0x0106，布局相同；本 codec 只用位置模式。
+/// 速度模式地址区是 `0x0060..0x0062`（手册 §5.3，`60H..62H`）；本 codec 只用位置模式。
 ///
 /// 0x0000 状态: 0 待机/到位, 1 运行, 2 碰撞停, 3 正光电停, 4 反光电停。
+/// 0x0004 急停（写入即停，实测有效）。
 /// 0x0006 使能, 0x000F 归零指令（写入值 = 归零速度）, 0x000E 单圈绝对值归零。
 ///
-/// 设备参数区：0xE000 设备地址, 0xE003 每圈脉冲数, 0xE004 限位开关使能,
-/// 0xE007 默认速度 / 0xE008 默认加速度 / 0xE009 默认精度（上电时拷给 0x0013..0x0015）。
+/// 设备参数区（地址就是 16 位的 `0x00E0..`，**不是** `0xE000..`）：
+///   0x00E0 设备地址, 0x00E3 每圈脉冲数, 0x00E4 限位开关使能,
+///   0x00E7 默认速度 / 0x00E8 默认加速度 / 0x00E9 默认精度（上电时拷给 0x0013..0x0015）。
+/// 实测三轴默认值与手册初始值表有 6 处不符，且 **Y 轴的型号寄存器是 `ZETA`**、
+/// 固件版本 2（X/Z 是 `YL42B`、版本 1）——这份手册并不覆盖 Y 轴。
 const REG_STATUS: u16 = 0x0000;
+/// 急停。手册：「写入即急停」，§7 的停止报文是 `FC10 0x0004 ×1 reg = 0x0000`。
+/// 写 0x0004 = 0 这一形式已在实机验证（运动中立刻停在半途）。
+const REG_STOP: u16 = 0x0004;
+/// 使能位。手册：「0 为失能，1 为使能，默认为 1」。
+///
+/// ⚠️ 实机三轴**读回恒为 0**（2026-12-08 复测），即使它们能正常运动 ——
+/// **写有效、读不可信**。不要用 `read_reg(0x0006)` 判断驱动器是否已使能。
+const REG_ENABLE: u16 = 0x0006;
 const REG_TARGET_HIGH: u16 = 0x0010;
 const REG_SPEED: u16 = 0x0013;
 const REG_ACCEL: u16 = 0x0014;
 const REG_PRECISION: u16 = 0x0015;
-/// 手册称「到位状态」：当 |实际步数 − 目标步数| ≤ 精度时置位。
+/// 到位标志。手册寄存器表里**没有**这一行（§5.2 到 `15H` 结束），但实机存在。
 ///
-/// ⚠️ 实机（2026-11-25，三个轴都验证过）**写 1 会触发运动**，空闲时读回 0。
-/// 也就是说这版固件把它兼作了启动触发。写 1 启动是可用行为，不要改；
-/// 但**读值不能用来判断是否到位** —— 判断到位请看 `REG_STATUS == 0`
-/// 配合本驱动的 precision 设置。
-const REG_START: u16 = 0x0016;
+/// 实测（2026-12-08）：轴停在目标位置时读 `1`，离开目标（Y 轴 pos≠target）时读 `0`；
+/// 寄存器可写（写 0/1 会读回写进去的值）；**写它不会触发运动**，
+/// 也不会打断进行中的运动。运动由「写 0x0010..0x0015 目标块」本身触发。
+///
+/// 所以它是「到位标志」而非启动触发：`start_motion` 保留只是为了兼容老调用方，
+/// 光写目标块就能动（X/Y 两轴都验证过）。判断到位仍建议用 `REG_STATUS == 0`
+/// 配合 precision，因为 0x0016 的写入语义（会不会被上次写入值污染）没有文档保证。
+const REG_IN_POSITION: u16 = 0x0016;
 
-/// 使能位。手册：「0 为失能，1 为使能，默认为 1」。
-///
-/// ⚠️ 实机读回恒为 0，即使三个轴都能正常运动 —— **写有效、读不可信**。
-/// 不要用 `read_reg(0x0006)` 的结果判断驱动器是否已使能，会误判成"失能"。
-const REG_ENABLE: u16 = 0x0006;
 const REG_ZERO_CMD: u16 = 0x000F;
 
 /// Motor status codes.
@@ -147,10 +159,22 @@ pub fn encode(config: &LaiyuXyzConfig, cmd: &DeviceCommand) -> Result<Vec<u8>, S
             ))
         }
 
+        // 兼容动作：手册里没有独立的「启动」步骤，写 0x0010..0x0015 目标块本身就会
+        // 让轴走起来（2026-12-08 在 X、Y 上验证）。这里保留 `start_motion`，
+        // 只是为了让已有调用方（orchestrator、scripts/xyz_ui.py）继续可用。
         "start_motion" => Ok(modbus_rtu::build_write_single(
             config.slave_id,
-            REG_START,
+            REG_IN_POSITION,
             1,
+        )),
+
+        // 急停：手册 §5.1 的 0x0004「写入即急停」，§7 的停止报文是
+        // `FC10 0x0004 ×1 = 0x0000`。这个形式已在实机上验证（运动中立刻停在半途），
+        // 所以这里照手册用 FC10 写单个寄存器，而不是 FC06。
+        "stop" => Ok(modbus_rtu::build_write_multiple(
+            config.slave_id,
+            REG_STOP,
+            &[0u16],
         )),
 
         "enable" => {
@@ -392,7 +416,22 @@ mod tests {
         assert_eq!(bytes[0], 1);
         assert_eq!(bytes[1], 0x06); // write single
         assert_eq!(bytes[2], 0x00);
-        assert_eq!(bytes[3], 0x16); // REG_START
+        assert_eq!(bytes[3], 0x16); // REG_IN_POSITION（兼容动作，非必需）
+    }
+
+    /// 急停帧必须与手册 §7 的停止报文逐字节一致：
+    /// `01 10 00 04 00 01 02 00 00 A7 D4`。
+    /// 2026-12-08 在 X 轴上实测有效（运动中写这一帧后立刻停在半途）。
+    #[test]
+    fn test_encode_stop_matches_manual_frame() {
+        let config = x_config();
+        let cmd = make_cmd("stop", serde_json::json!({}));
+        let bytes = encode(&config, &cmd).unwrap();
+        assert_eq!(
+            bytes,
+            vec![0x01, 0x10, 0x00, 0x04, 0x00, 0x01, 0x02, 0x00, 0x00, 0xA7, 0xD4],
+            "急停帧应与手册 §7 的停止报文一致"
+        );
     }
 
     #[test]
