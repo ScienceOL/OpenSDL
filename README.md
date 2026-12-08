@@ -21,6 +21,8 @@ inventory, status, and commands through a common API and CLI.
    [Paired-device permissions](docs/paired-authentication.md) ·
    [Cluster trust roles](docs/architecture/cluster.md)
 
+> 📚 **Documentation Hub**: For a complete, role-based guide to connecting a physical laboratory, configuring instruments and cameras, deploying a multi-node cluster, managing members in LiyanLabs **实验室中台**, and reviewing the roadmap, see **[`docs/README.md`](docs/README.md)**.
+
 ## Install the CLI
 
 Install the pre-built **`lab`** command. Rust, Docker, and a source checkout are

@@ -1,6 +1,121 @@
-# OpenSDL: 从零到一完整搭建指南
+# OpenSDL：从零接入实体实验室完整指南
 
-本文档以一个具体场景为例 —— **用 OpenSDL 控制一台 Runze SY03B 注射泵** —— 详细介绍从购买硬件到跑通全链路的每个步骤。
+本文档面向准备将实体实验室接入 **LiyanLabs（立言实验室）「实验室中台」** 的管理员与硬件工程师，提供从架构选型、软件安装、设备配置、权限授权到连接验收的标准步骤，并在后半部分提供经典的 ESP32 + RS-485 注射泵硬件接线示例。
+
+---
+
+## 第一部分：五步将实验室接入 LiyanLabs「实验室中台」
+
+### 第一步：选择实验室部署形态
+
+根据实验室主机数量与仪器连接分布，选择以下三种部署模式之一：
+
+| 部署形态 | 适用场景 | 服务端启动方式 | LiyanLabs「实验室中台」连接方式 |
+| --- | --- | --- | --- |
+| **1. 仅此电脑（本机直连）** | 仪器直接插在运行 LiyanLabs 桌面端的电脑上，或在本机运行虚拟仿真 | 桌面端自动拉起并监管本机 `lab serve` | 选择 **仅此电脑**，点击 **连接实验室** |
+| **2. 远程单节点实验室** | 实验室有一台常驻工控机 / 树莓派连接所有仪器，团队成员从各自电脑远程访问 | 工控机运行 `lab serve --auth account`（或 `--auth public-key`） | 选择 **远程实验室：账号登录**（或 **配对电脑**），填入工控机 Tailscale 地址 `http://100.64.x.x:50051` |
+| **3. 分布式多节点集群** | 多台主机分别连接不同区域的仪器（如 `gamma` 连接相机与机械臂、`lab-ctl` 连接 SC9300 工作站、`scienceol` 连接深度相机），统一汇总到一个入口 | 控制面运行 `labadm serve`，各主机运行 `labadm join` | 选择 **远程实验室：账号登录**，填入控制面 `account_gateway` 地址 `http://100.64.x.x:50051` |
+
+### 第二步：安装 `lab` 与 `labadm`
+
+在实验室主机上安装预编译 CLI（或从源码编译以启用本地串口直连 `osdl-core/serial`）：
+
+```bash
+# Linux / macOS 一键安装预编译版
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/ScienceOL/OpenSDL/releases/latest/download/lab-cli-installer.sh | sh
+
+# 如需在集群节点或串口工作站上编译含 serial 特性的 lab 与 labadm：
+git clone https://github.com/ScienceOL/OpenSDL.git
+cd OpenSDL
+cargo build --release --locked -p lab-cli --features osdl-core/serial --bin lab --bin labadm
+```
+
+### 第三步：编写设备配置文件（`devices.yaml`）
+
+按实际挂载在本机的仪器编写 `devices.yaml`（完整驱动说明见 [硬件设备与视觉媒体接入全手册](hardware-integration.md)）：
+
+```yaml
+mqtt: ~
+adapters:
+  - type: unilabos
+    registry_path: /opt/opensdl/current/registry/unilabos
+
+# 1. 串口移液工作站（如 PRCXI SC9300）
+sc9300_instruments:
+  - id: sc9300
+    port: /dev/ttyUSB0
+
+# 2. 局域网协作机械臂（如 Elite ES66）
+elite_robots:
+  - id: elite-es66
+    host: 192.168.1.200
+    motion_task: opensdl-xyz.task
+    joint_jog: true
+
+# 3. 局域网 qPCR 仪（如 JLM QX96M）
+qx96m_instruments:
+  - id: jlm-qpcr
+    endpoint: 192.168.1.160:6666
+    key_file: /etc/opensdl/qx96m.key
+
+# 4. 视觉相机与媒体网关
+media_gateway:
+  advertise_host: 127.0.0.1
+  mediamtx_binary: /usr/local/bin/mediamtx
+  ffmpeg_binary: /usr/bin/ffmpeg
+
+media_sources:
+  - kind: onvif_camera
+    id: cam131
+    description: 实验台全景摄像机
+    rtsp_main: rtsp://USER:PASS@192.168.1.131:554/ch01.264
+    rtsp_sub: rtsp://USER:PASS@192.168.1.131:554/ch01_sub.264
+    h264_transcode: false
+    rtsp_transport_tcp: true
+    control:
+      onvif_url: http://192.168.1.131:80/onvif/device_service
+      username: USER
+      password: PASS
+```
+
+### 第四步：绑定实验室账号并授权成员
+
+在实验室入口主机（单节点主机或集群控制面主机）上绑定实验室所有者（Owner）账号：
+
+```bash
+# 绑定到对应环境（Dev: https://liyanlabs.local | Test: https://test.liyanlabs.com | Prod: https://liyanlabs.com）
+lab --instance my-lab login --server https://liyanlabs.com
+```
+
+浏览器打开终端打印的授权链接并确认后，即可启动服务（多节点集群启动方式见 [集群部署指南](cluster.md)）：
+
+```bash
+lab serve --instance my-lab --auth account --listen 100.64.0.10:50051 \
+  --config /etc/opensdl/devices.yaml --data-dir /var/lib/opensdl
+```
+
+如需允许团队其他成员访问该实验室，在实验室主机本机执行成员授权（立即生效，无需重启）：
+
+```bash
+# 角色可选 viewer（只读与看画面）、operator（可操控设备）、admin（可修改实验室资料与设置）
+lab --instance my-lab auth account grant <成员账号UUID> --role operator
+lab --instance my-lab auth account list
+```
+
+### 第五步：在 LiyanLabs「实验室中台」连接与管理
+
+1. 打开 LiyanLabs 桌面端，在左侧导航栏点击 **实验室中台**。
+2. 点击顶部 **添加实验室**，选择 **远程实验室：账号登录**，输入 `http://100.64.0.10:50051` 并连接。
+3. 点击右上角 **设置**：
+   - **实验室信息**：Owner 与 Admin 可直接修改实验室图标（提供烧瓶、显微镜、原子、基因、芯片、机器人、烧杯、试管 8 种预设图标）、实验室名称与简介描述。
+   - **实验室成员**：所有已连接成员均可查看当前实验室授权成员列表、角色标识、实时在线状态，以及在线/已解析用户的 LiyanLabs 用户名与头像。
+4. 切换到 **设备总览** 或左侧设备列表，即可查看各节点设备状态、操控仪器动作，并点开摄像头查看低延迟实时直播画面。
+
+---
+
+## 第二部分：最小硬件单元实战 —— 用 ESP32 子机接入一台 Runze SY03B 注射泵
+
+下面以一个最小硬件单元为例 —— **通过 ¥40 的 ESP32-S3 模块将一台 RS-485 接口的 Runze SY03B 注射泵接入 OpenSDL** —— 详细介绍从采购硬件、接线到跑通全链路的每个步骤。
 
 ## 目录
 

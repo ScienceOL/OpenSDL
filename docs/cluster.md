@@ -77,7 +77,37 @@ account_gateway:
 lab --instance lab-a login --server https://test.liyanlabs.com
 ~~~
 
-在同环境的 LiyanLabs 中使用实验室所有者或获授权的账号连接，填写上述地址。控制平面服务账户可在本机执行 `lab auth account list --instance <实例>`、`lab auth account grant <账号 ID> --role viewer|operator|admin --instance <实例>` 和 `lab auth account revoke <账号 ID> --instance <实例>`。成员资格和实验室展示设置保存在该网关所在主机。账号入口只允许回环或显式配置的 Tailscale IPv4 地址。设备使用 `工作节点:设备 ID` 寻址，命令、事件和摄像头发布都转发到所属工作节点。摄像头只发布到配置的本环境 RTMPS 中继，省略 `media_relay` 时停用该入口的发布能力。单次命令只派发一次，传输中断后的命令结果须到设备端确认。
+在同环境的 LiyanLabs「实验室中台」中使用实验室所有者或获授权的账号连接，填写上述地址。控制平面服务账户可在本机执行 `lab auth account list --instance <实例>`、`lab auth account grant <账号 ID> --role viewer|operator|admin --instance <实例>` 和 `lab auth account revoke <账号 ID> --instance <实例>`。成员资格和实验室展示设置（图标 `icon`、名称 `name`、简介 `description`）保存在该网关所在主机；已连接成员可在「实验室中台 → 设置 → 实验室成员」查看成员列表、角色、实时在线状态以及对应的用户名与头像。账号入口只允许回环或显式配置的 Tailscale IPv4 地址。设备使用 `工作节点:设备 ID` 寻址，命令、事件和摄像头发布都转发到所属工作节点。摄像头只发布到配置的本环境 RTMPS 中继（`media_relay`），且实际持有相机的工作节点需能访问该 RTMPS 地址并信任对应 CA 证书（通过 `media_gateway.ffmpeg_ca_file` 配置），省略 `media_relay` 时停用该入口的发布能力。单次命令只派发一次，传输中断后的命令结果须到设备端确认。
+
+### 典型多节点实验室网络拓扑（局域网交换机串联 + Tailscale 跨节点路由）
+
+在实际实验室部署中，控制面主机往往通过局域网交换机串联现场以太网设备，并通过 Tailscale 纳管其他工控节点。例如：
+
+```
+                   [ LiyanLabs 客户端 (实验室中台 / 实验仿真 / 实验流程) ]
+                                        │
+                         Tailscale (100.64.0.10:50051)
+                                        ▼
+┌───────────────────────────────────────────────────────────────────────────────┐
+│ 主节点 gamma (100.64.0.10 / 192.168.1.10)                                      │
+│  ├─ opensdl-cluster-control (账号网关 :50051 + 控制面 :17443 + etcd :2379)      │
+│  └─ opensdl-cluster-worker  (worker: gamma, :17444)                           │
+│       ├─ 串联局域网交换机 → cam131 / cam53 (ONVIF PTZ 相机)                    │
+│       ├─ 串联局域网交换机 → elite-es66 (Elite ES66 机械臂与夹爪)                │
+│       └─ 串联局域网交换机 → jlm-qpcr (JLM QX96M qPCR 仪)                       │
+└───────────────┬───────────────────────────────────────────┬───────────────────┘
+                │ Tailscale mTLS (:7444)                    │ Tailscale mTLS (:7444)
+                ▼                                           ▼
+┌───────────────────────────────────────┐   ┌───────────────────────────────────┐
+│ 工作节点 lab-ctl (100.64.0.9)          │   │ 工作节点 scienceol (100.64.0.5)    │
+│  └─ opensdl-cluster-worker            │   │  └─ opensdl-cluster-worker        │
+│       └─ USB 串口 → sc9300 (移液工作站) │   │       └─ USB V4L2 → gemini-335    │
+└───────────────────────────────────────┘   └───────────────────────────────────┘
+```
+
+- **局域网交换机串联**：连接到同一二层交换机网段（如 `192.168.1.0/24`）的相机、机械臂、qPCR 仪直接由网段内的工作节点（如 `gamma`）通过内网 IP 采集与控制。
+- **跨主机串口与 USB 相机汇总**：分布在不同位置的串口仪器（如 `lab-ctl:sc9300`）或 USB 深度相机（如 `scienceol:gemini-335`）在各自节点运行 `labadm join`，由控制面通过 mTLS 统一编目与转发。
+- **节点资源遥测**：控制面轮询各工作节点的健康状态以及 CPU 使用率、内存占用（`NodeSummary`），并在客户端实时呈现。
 
 账号入口支持最多 128 个工作节点和每副本 8 个并发事件订阅。设备清单使用一次一致性读取获取成员，保留可达节点的结果；`lab status` 只探测目录就绪，实际设备数以 `lab device list` 为准。事件订阅建立时读取成员，已有节点断线会独立恢复，首次加入的成员在客户端重连后可订阅。
 

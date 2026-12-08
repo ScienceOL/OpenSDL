@@ -4,7 +4,9 @@ Each recipe shows how to drive a real piece of lab hardware end-to-end via
 the `lab` CLI. They replace the per-scenario Rust example binaries that
 used to live under `crates/{lab-cli,osdl-core}/examples/` — same physical
 behavior, but reachable from any client (shell, agent, desktop app) over
-the gRPC API.
+the gRPC API. For a comprehensive reference covering all supported hardware
+drivers, YAML configuration schemas, and camera streaming setup, see
+[`../hardware-integration.md`](../hardware-integration.md).
 
 ## Convention
 
@@ -35,6 +37,8 @@ right one.
 | [`bus-manifest.md`](bus-manifest.md) | Validate the bus manifest by listing 5 registered devices behind one node | ChinWe |
 | [`media-gateway.md`](media-gateway.md) | Expose an ONVIF camera as RTSP/HLS/WebRTC via mediamtx | ONVIF camera + creds |
 | [`elite-es66.md`](elite-es66.md) | Read controller state, TCP pose, and joint positions from an Elite ES66 | Elite ES66 on the worker's network |
+| [`qx96m.md`](qx96m.md) | Monitor JLM QX96M qPCR station identity and run status | JLM QX96M on the worker's network |
+| [`simulation-mode.md`](simulation-mode.md) | Boot a deterministic virtual laboratory with Hub 3D models | None (pure software simulation) |
 
 ## Recipes that don't have CLI equivalents (yet)
 

@@ -53,12 +53,20 @@ lab auth account revoke ACCOUNT_ID --instance laboratory
 | --- | --- |
 | Viewer | Read status, devices and observations, including event and camera streams |
 | Operator | Viewer capabilities and device commands with operate scope |
-| Admin | Operator capabilities and laboratory profile edits with operate scope |
+| Admin | Operator capabilities and laboratory profile edits (`name`, `description`, `icon`) with operate scope |
 | Bound owner | Admin capabilities |
 
 A read-only assertion limits every role to observation. The laboratory advertises
-profile editability through authenticated Status. Profile updates require the
-current revision. Service shutdown and membership administration require the
+profile editability (`profile_editable`) and the current laboratory `icon` (`flask`,
+`microscope`, `atom`, `dna`, `cpu`, `bot`, `beaker`, or `test_tube`), `name`, and
+`description` through authenticated `Status`. Profile updates (`UpdateLaboratoryProfile`)
+require the current `profile_revision`.
+
+Any authenticated laboratory member (`viewer`, `operator`, `admin`, or `owner`) can
+call `ListAccountMembers` to inspect the laboratory's member list, assigned roles,
+and whether each member currently holds an active authenticated lease (`online`).
+LiyanLabs resolves these account IDs to display each member's username and avatar
+in **实验室中台 → 设置 → 实验室成员**. Service shutdown and membership administration (`grant` / `revoke`) require the
 protected local OS administrator endpoint. The paired-computer grant commands
 remain under `lab auth invite`, `lab auth list` and `lab auth revoke`.
 
