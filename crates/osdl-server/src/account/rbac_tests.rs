@@ -229,6 +229,32 @@ async fn gateway_enforces_role_intersection_after_verified_assertion() {
             .laboratory
             .unwrap();
         assert_eq!(profile.writable, writable, "{subject} {scope}");
+        assert_eq!(
+            profile.members,
+            vec![
+                pb::LabMember {
+                    subject: "account-owner".into(),
+                    role: pb::LabMemberRole::Owner as i32,
+                    online: subject == "account-owner",
+                },
+                pb::LabMember {
+                    subject: ADMIN.into(),
+                    role: pb::LabMemberRole::Admin as i32,
+                    online: subject == ADMIN,
+                },
+                pb::LabMember {
+                    subject: OPERATOR.into(),
+                    role: pb::LabMemberRole::Operator as i32,
+                    online: subject == OPERATOR,
+                },
+                pb::LabMember {
+                    subject: VIEWER.into(),
+                    role: pb::LabMemberRole::Viewer as i32,
+                    online: subject == VIEWER,
+                },
+            ],
+            "{subject} {scope}"
+        );
         let update = pb::UpdateLabProfileRequest {
             name: format!("Updated by {subject}"),
             revision: profile.revision,

@@ -364,6 +364,7 @@ async fn real_tls_grant_scope_revoke_and_remote_admin_boundary() {
                 name: "Paired Lab Edit".into(),
                 description: String::new(),
                 revision: profile.revision,
+                icon: String::new(),
             })
             .await
             .unwrap_err()

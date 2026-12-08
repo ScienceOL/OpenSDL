@@ -107,6 +107,7 @@ mod tests {
             name: "Local Optics Lab".into(),
             description: "Installed beside the microscope".into(),
             revision: profile.revision,
+            icon: String::new(),
         };
         assert_eq!(
             client
@@ -216,6 +217,7 @@ mod unix_tests {
                 name: "Private Unix lab".into(),
                 description: String::new(),
                 revision: profile.revision,
+                icon: String::new(),
             })
             .await
             .unwrap()

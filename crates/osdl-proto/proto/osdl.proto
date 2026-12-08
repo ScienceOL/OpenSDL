@@ -102,12 +102,29 @@ message LabProfile {
   string revision = 3;
   // Whether the current request's authority can edit this profile.
   bool writable = 4;
+  string icon = 5;
+  repeated LabMember members = 6;
 }
 
 message UpdateLabProfileRequest {
   string name = 1;
   string description = 2;
   string revision = 3;
+  string icon = 4;
+}
+
+enum LabMemberRole {
+  LAB_MEMBER_ROLE_UNSPECIFIED = 0;
+  LAB_MEMBER_ROLE_VIEWER = 1;
+  LAB_MEMBER_ROLE_OPERATOR = 2;
+  LAB_MEMBER_ROLE_ADMIN = 3;
+  LAB_MEMBER_ROLE_OWNER = 4;
+}
+
+message LabMember {
+  string subject = 1;
+  LabMemberRole role = 2;
+  bool online = 3;
 }
 
 message EngineStatus {

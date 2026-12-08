@@ -120,6 +120,7 @@ async fn assert_profile_server(writable: bool) {
             name: "Updated microscopy lab".into(),
             description: String::new(),
             revision: profile.revision,
+            icon: String::new(),
         })
         .await;
     if writable {

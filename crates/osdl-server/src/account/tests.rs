@@ -339,6 +339,7 @@ async fn grpc_account_boundary_and_scope() {
         name: "Account Optics Lab".into(),
         description: "Account-managed lab".into(),
         revision: profile.revision,
+        icon: "atom".into(),
     };
     assert_eq!(
         client
@@ -354,6 +355,15 @@ async fn grpc_account_boundary_and_scope() {
         .unwrap()
         .into_inner();
     assert_eq!(saved.name, "Account Optics Lab");
+    assert_eq!(saved.icon, "atom");
+    assert_eq!(
+        saved.members,
+        vec![pb::LabMember {
+            subject: "account-owner".into(),
+            role: pb::LabMemberRole::Owner as i32,
+            online: true,
+        }]
+    );
     assert_eq!(
         client
             .send_command(authorized(pb::SendCommandRequest::default(), &key, read))

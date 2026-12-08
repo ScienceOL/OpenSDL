@@ -19,6 +19,7 @@ pub(super) fn expiry_status(grant: bool, deadline: u64) -> tonic::Status {
 }
 #[derive(Clone, Default, Debug)]
 pub(crate) struct Leases(Arc<Registry>);
+#[derive(Debug)]
 pub(crate) struct Lease {
     account: Option<(String, Principal)>,
     deadline: watch::Sender<u64>,
@@ -79,6 +80,18 @@ impl Leases {
             lease.revoke();
         }
         leases
+    }
+    pub(crate) fn has_active(&self) -> bool {
+        let current = now();
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .filter_map(Weak::upgrade)
+            .any(|lease| {
+                *lease.deadline.borrow() > current
+                    && lease.active.load(std::sync::atomic::Ordering::SeqCst) > 0
+            })
     }
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
@@ -274,6 +287,7 @@ mod tests {
     }
 }
 
+#[derive(Debug)]
 pub(crate) struct Resource(Arc<Lease>);
 impl Drop for Resource {
     fn drop(&mut self) {

@@ -160,9 +160,11 @@ impl<T: Osdl> Osdl for AccountApi<T> {
         &self,
         r: Request<pb::StatusRequest>,
     ) -> Result<Response<pb::StatusResponse>, Status> {
-        let writable = self.authorizer.lab_profile_writable(&r)?;
+        let (_lease, writable) = self.authorizer.authorize_lab_profile_read(&r)?;
         let mut response = self.upstream.status(Request::new(r.into_inner())).await?;
-        response.get_mut().laboratory = Some(self.profile.snapshot(writable));
+        let mut profile = self.profile.snapshot(writable);
+        profile.members = self.authorizer.lab_members();
+        response.get_mut().laboratory = Some(profile);
         Ok(response)
     }
 
@@ -171,11 +173,9 @@ impl<T: Osdl> Osdl for AccountApi<T> {
         r: Request<pb::UpdateLabProfileRequest>,
     ) -> Result<Response<pb::LabProfile>, Status> {
         let lease = self.authorizer.authorize_lab_profile_update(&r)?;
-        self.profile
-            .clone()
-            .update(r.into_inner(), lease)
-            .await
-            .map(Response::new)
+        let (mut profile, _lease) = self.profile.clone().update(r.into_inner(), lease).await?;
+        profile.members = self.authorizer.lab_members();
+        Ok(Response::new(profile))
     }
 
     async fn list_nodes(

@@ -18,12 +18,25 @@ mod tests;
 
 const MAX_PROFILE_BYTES: u64 = 4096;
 const MAX_NAME_CHARS: usize = 128;
+const VALID_ICONS: &[&str] = &[
+    "",
+    "flask",
+    "microscope",
+    "atom",
+    "dna",
+    "cpu",
+    "bot",
+    "beaker",
+    "test_tube",
+];
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Profile {
     name: String,
     description: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    icon: String,
     revision: String,
 }
 
@@ -34,6 +47,8 @@ impl Profile {
             description: self.description,
             revision: self.revision,
             writable,
+            icon: self.icon,
+            members: Vec::new(),
         }
     }
 }
@@ -81,7 +96,7 @@ impl Store {
                     !revision.is_nil() && profile.revision == revision.to_string(),
                     "invalid profile revision"
                 );
-                validate(&profile.name, &profile.description)?;
+                validate(&profile.name, &profile.description, &profile.icon)?;
                 profile
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -89,10 +104,11 @@ impl Store {
                     Some(name) => name.to_owned(),
                     None => hostname_display_name(&hostname().unwrap_or_default(), instance),
                 };
-                validate(&name, "")?;
+                validate(&name, "", "")?;
                 Profile {
                     name: name.trim().to_owned(),
                     description: String::new(),
+                    icon: String::new(),
                     revision: Uuid::new_v4().to_string(),
                 }
             }
@@ -118,8 +134,9 @@ impl Store {
         self: Arc<Self>,
         request: pb::UpdateLabProfileRequest,
         authority: Option<Resource>,
-    ) -> Result<pb::LabProfile, Status> {
-        validate(&request.name, &request.description)
+    ) -> Result<(pb::LabProfile, Option<Resource>), Status> {
+        let icon = request.icon.trim();
+        validate(&request.name, &request.description, icon)
             .map_err(|error| Status::invalid_argument(error.to_string()))?;
         let name = request.name.trim();
         let writer = self.writer.clone().lock_owned().await;
@@ -127,12 +144,16 @@ impl Store {
         if current.revision != request.revision {
             return Err(Status::aborted("laboratory profile changed"));
         }
-        if current.name == name && current.description == request.description {
-            return Ok(current.response(true));
+        if current.name == name
+            && current.description == request.description
+            && current.icon == icon
+        {
+            return Ok((current.response(true), authority));
         }
         let next = Profile {
             name: name.to_owned(),
             description: request.description,
+            icon: icon.to_owned(),
             revision: Uuid::new_v4().to_string(),
         };
         tokio::task::spawn_blocking(move || {
@@ -146,7 +167,7 @@ impl Store {
             if let Some(lease) = &authority {
                 lease.audit_account("update_lab_profile", &updated.revision);
             }
-            Ok(updated)
+            Ok((updated, authority))
         })
         .await
         .map_err(|_| Status::internal("could not save laboratory profile"))?
@@ -186,7 +207,7 @@ impl Store {
     }
 }
 
-fn validate(name: &str, description: &str) -> anyhow::Result<()> {
+fn validate(name: &str, description: &str, icon: &str) -> anyhow::Result<()> {
     ensure!(
         name.chars().take(MAX_NAME_CHARS + 1).count() <= MAX_NAME_CHARS
             && !name.trim().is_empty()
@@ -202,13 +223,17 @@ fn validate(name: &str, description: &str) -> anyhow::Result<()> {
                 .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')),
         "description must be at most 500 characters of text",
     );
+    ensure!(
+        VALID_ICONS.contains(&icon),
+        "icon must be a supported laboratory icon",
+    );
     Ok(())
 }
 
 fn hostname_display_name(host: &str, instance: &str) -> String {
     let bounded = host.trim().chars().take(MAX_NAME_CHARS).collect::<String>();
     let name = bounded.trim_end();
-    if validate(name, "").is_ok() {
+    if validate(name, "", "").is_ok() {
         name.to_owned()
     } else {
         instance.to_owned()

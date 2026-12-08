@@ -51,6 +51,14 @@ impl Role {
     pub(super) fn allows_profile_edit(self) -> bool {
         self == Self::Admin
     }
+
+    pub(super) fn lab_role(self) -> pb::LabMemberRole {
+        match self {
+            Self::Viewer => pb::LabMemberRole::Viewer,
+            Self::Operator => pb::LabMemberRole::Operator,
+            Self::Admin => pb::LabMemberRole::Admin,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -148,6 +156,24 @@ impl Members {
             members,
             next_subject,
         }
+    }
+
+    pub(super) fn snapshot(&self, owner: &str, owner_online: bool) -> Vec<pb::LabMember> {
+        let index = self.index.read().unwrap();
+        let mut members = Vec::with_capacity(1 + index.len().min(PAGE_SIZE));
+        members.push(pb::LabMember {
+            subject: owner.into(),
+            role: pb::LabMemberRole::Owner as i32,
+            online: owner_online,
+        });
+        for (subject, member) in index.iter().take(PAGE_SIZE) {
+            members.push(pb::LabMember {
+                subject: subject.clone(),
+                role: member.role.lab_role() as i32,
+                online: member.leases.has_active(),
+            });
+        }
+        members
     }
 
     pub(super) fn grant(

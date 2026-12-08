@@ -5,6 +5,7 @@ fn update(name: &str, description: &str, revision: &str) -> pb::UpdateLabProfile
         name: name.into(),
         description: description.into(),
         revision: revision.into(),
+        icon: String::new(),
     }
 }
 
@@ -37,7 +38,7 @@ async fn concurrent_writes_allow_one_revision_then_reload_the_winner() {
         ),
     );
     let winner = match (first, second) {
-        (Ok(saved), Err(error)) | (Err(error), Ok(saved)) => {
+        (Ok((saved, _)), Err(error)) | (Err(error), Ok((saved, _))) => {
             assert_eq!(error.code(), tonic::Code::Aborted);
             saved
         }
@@ -57,19 +58,26 @@ async fn concurrent_writes_allow_one_revision_then_reload_the_winner() {
                 None
             )
             .await
-            .unwrap(),
+            .unwrap()
+            .0,
         winner
     );
-    let replaced = restarted
+    let (replaced, _) = restarted
         .clone()
         .update(
-            update(" Optics East ", "Laser\nimaging", &winner.revision),
+            pb::UpdateLabProfileRequest {
+                name: " Optics East ".into(),
+                description: "Laser\nimaging".into(),
+                revision: winner.revision.clone(),
+                icon: "microscope".into(),
+            },
             None,
         )
         .await
         .unwrap();
     assert_eq!(replaced.name, "Optics East");
     assert_eq!(replaced.description, "Laser\nimaging");
+    assert_eq!(replaced.icon, "microscope");
     assert_ne!(replaced.revision, winner.revision);
     drop(restarted);
     assert_eq!(
@@ -100,9 +108,23 @@ async fn text_limits_count_unicode_characters_and_reject_control_characters() {
         assert_eq!(error.code(), tonic::Code::InvalidArgument);
     }
     assert_eq!(store.snapshot(true), original);
+    let bad_icon = store
+        .clone()
+        .update(
+            pb::UpdateLabProfileRequest {
+                name: "Lab".into(),
+                description: String::new(),
+                revision: original.revision.clone(),
+                icon: "unknown-icon".into(),
+            },
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(bad_icon.code(), tonic::Code::InvalidArgument);
     let name = "镜".repeat(128);
     let description = format!("{}\n", "镜".repeat(499));
-    let saved = store
+    let (saved, _) = store
         .update(update(&name, &description, &original.revision), None)
         .await
         .unwrap();

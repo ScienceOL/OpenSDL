@@ -76,4 +76,17 @@ impl AccountAuth {
         self.with_member(&identity, |_, leases| leases.renew(&identity))?;
         Ok(identity.expires_at)
     }
+
+    pub(crate) fn lab_members(&self) -> Vec<osdl_proto::v1::LabMember> {
+        let owner = &self.verifier.binding().account_id;
+        let owner_online = self.leases.has_active();
+        match &self.members {
+            Some(members) => members.snapshot(owner, owner_online),
+            None => vec![osdl_proto::v1::LabMember {
+                subject: owner.clone(),
+                role: osdl_proto::v1::LabMemberRole::Owner as i32,
+                online: owner_online,
+            }],
+        }
+    }
 }

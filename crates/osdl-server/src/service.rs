@@ -162,8 +162,13 @@ impl pb::osdl_server::Osdl for OsdlService {
         &self,
         req: Request<pb::StatusRequest>,
     ) -> Result<Response<pb::StatusResponse>, Status> {
-        let writable = self.authorizer.lab_profile_writable(&req)?;
+        let (_lease, writable) = self.authorizer.authorize_lab_profile_read(&req)?;
         let engine = status_to_pb(&self.engine.status());
+        let laboratory = self.lab_profile.as_ref().map(|store| {
+            let mut profile = store.snapshot(writable);
+            profile.members = self.authorizer.lab_members();
+            profile
+        });
         Ok(Response::new(pb::StatusResponse {
             version: self.identity.version.clone(),
             instance: self.identity.instance.clone(),
@@ -172,10 +177,7 @@ impl pb::osdl_server::Osdl for OsdlService {
             listen_addr: self.identity.listen_addr.clone(),
             engine: Some(engine),
             started_at: Some(self.identity.started_at.clone()),
-            laboratory: self
-                .lab_profile
-                .as_ref()
-                .map(|store| store.snapshot(writable)),
+            laboratory,
         }))
     }
 
@@ -188,10 +190,9 @@ impl pb::osdl_server::Osdl for OsdlService {
             .lab_profile
             .clone()
             .ok_or_else(|| Status::failed_precondition("laboratory profile unavailable"))?;
-        store
-            .update(request.into_inner(), lease)
-            .await
-            .map(Response::new)
+        let (mut profile, _lease) = store.update(request.into_inner(), lease).await?;
+        profile.members = self.authorizer.lab_members();
+        Ok(Response::new(profile))
     }
 
     async fn list_nodes(

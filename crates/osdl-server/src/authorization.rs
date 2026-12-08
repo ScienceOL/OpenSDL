@@ -32,9 +32,11 @@ impl Authorizer {
         self.evaluate(request, permission).map(|(lease, _)| lease)
     }
 
-    pub(crate) fn lab_profile_writable<T>(&self, request: &Request<T>) -> Result<bool, Status> {
+    pub(crate) fn authorize_lab_profile_read<T>(
+        &self,
+        request: &Request<T>,
+    ) -> Result<(Option<Resource>, bool), Status> {
         self.evaluate(request, Permission::Read)
-            .map(|(_, writable)| writable)
     }
 
     pub(crate) fn authorize_lab_profile_update<T>(
@@ -48,6 +50,13 @@ impl Authorizer {
             ));
         }
         Ok(lease)
+    }
+
+    pub(crate) fn lab_members(&self) -> Vec<osdl_proto::v1::LabMember> {
+        match self {
+            Self::Account(auth) => auth.lab_members(),
+            _ => Vec::new(),
+        }
     }
 
     fn evaluate<T>(
