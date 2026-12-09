@@ -10,6 +10,7 @@ use tokio::process::{ChildStdin, Command};
 use tokio::sync::{watch, Mutex, MutexGuard};
 
 const FRAME_DEADLINE: Duration = Duration::from_secs(5);
+const MAX_EMPTY_FRAMES: usize = 64;
 const HEADER: &[u8] = b"--ffmpeg\r\nContent-type: image/jpeg\r\nContent-length: ";
 type FrameSender = watch::Sender<Option<Arc<Vec<u8>>>>;
 type Active = Arc<Mutex<Option<FrameSender>>>;
@@ -182,31 +183,43 @@ async fn forward_frames(output: &mut (impl AsyncBufRead + Unpin), sender: &Frame
 
 async fn read_frame(input: &mut (impl AsyncBufRead + Unpin)) -> std::io::Result<Vec<u8>> {
     let invalid = || Error::new(ErrorKind::InvalidData, "invalid multipart JPEG frame");
-    let mut header = [0; HEADER.len()];
-    input.read_exact(&mut header).await?;
-    if header != HEADER {
-        return Err(invalid());
+    for _ in 0..=MAX_EMPTY_FRAMES {
+        let mut header = [0; HEADER.len()];
+        input.read_exact(&mut header).await?;
+        if header != HEADER {
+            return Err(invalid());
+        }
+        let mut size = Vec::with_capacity(12);
+        input.take(12).read_until(b'\n', &mut size).await?;
+        let size = size
+            .strip_suffix(b"\r\n")
+            .and_then(|line| std::str::from_utf8(line).ok())
+            .and_then(|line| line.parse::<usize>().ok())
+            .ok_or_else(invalid)?;
+        let mut separator = [0; 2];
+        input.read_exact(&mut separator).await?;
+        if separator != *b"\r\n" {
+            return Err(invalid());
+        }
+        if size == 0 {
+            input.read_exact(&mut separator).await?;
+            if separator != *b"\r\n" {
+                return Err(invalid());
+            }
+            continue;
+        }
+        if !(4..=MAX_SNAPSHOT_BYTES).contains(&size) {
+            return Err(invalid());
+        }
+        let mut frame = vec![0; size];
+        input.read_exact(&mut frame).await?;
+        input.read_exact(&mut separator).await?;
+        if separator != *b"\r\n" || !frame.starts_with(&[0xff, 0xd8, 0xff]) {
+            return Err(invalid());
+        }
+        return Ok(frame);
     }
-    let mut size = Vec::with_capacity(12);
-    input.take(12).read_until(b'\n', &mut size).await?;
-    let size = size
-        .strip_suffix(b"\r\n")
-        .and_then(|line| std::str::from_utf8(line).ok())
-        .and_then(|line| line.parse::<usize>().ok())
-        .filter(|size| (4..=MAX_SNAPSHOT_BYTES).contains(size))
-        .ok_or_else(invalid)?;
-    let mut separator = [0; 2];
-    input.read_exact(&mut separator).await?;
-    if separator != *b"\r\n" {
-        return Err(invalid());
-    }
-    let mut frame = vec![0; size];
-    input.read_exact(&mut frame).await?;
-    input.read_exact(&mut separator).await?;
-    if separator != *b"\r\n" || !frame.starts_with(&[0xff, 0xd8, 0xff]) {
-        return Err(invalid());
-    }
-    Ok(frame)
+    Err(invalid())
 }
 
 #[cfg(test)]
@@ -219,6 +232,12 @@ mod tests {
         let mut valid = &frame[..];
         assert_eq!(
             read_frame(&mut valid).await.unwrap(),
+            [0xff, 0xd8, 0xff, 0xd9]
+        );
+        let warmup = b"--ffmpeg\r\nContent-type: image/jpeg\r\nContent-length: 0\r\n\r\n\r\n--ffmpeg\r\nContent-type: image/jpeg\r\nContent-length: 4\r\n\r\n\xff\xd8\xff\xd9\r\n";
+        let mut warmup_stream = &warmup[..];
+        assert_eq!(
+            read_frame(&mut warmup_stream).await.unwrap(),
             [0xff, 0xd8, 0xff, 0xd9]
         );
         let oversized = format!(
