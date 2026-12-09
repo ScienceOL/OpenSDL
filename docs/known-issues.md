@@ -152,6 +152,68 @@ The drive accepts and echoes out-of-spec speed/accel values (60000 rpm,
 **Enable reads back 0 on all three axes** even while they run normally, so
 `0x0006` stays "write-only, read untrustworthy".
 
+## LaiYu XYZ: travel endpoints are silent — only X forward reports `status 3`
+
+**Status: characterised 2026-12-09; endpoint detection now in the driver.**
+Frame-level evidence: [`docs/notes/2026-12-09-laiyu-limit-switch-bench.md`](notes/2026-12-09-laiyu-limit-switch-bench.md).
+
+Driving all six directions to their ends showed that the drives stop at the
+physical travel ends (X ±= 33.5 cm, Z ±= 13.5 cm — matches the rig's measured
+stroke) but **only X forward reports `status 3` (正光电停)**. Every other end
+stops silently: the target write is accepted, the axis decelerates and stops,
+`status` reads `0`, and `status 4` never appears (X reverse was polled at
+~90 ms across the whole approach; the stop repeats to ±3 steps).
+
+Two things that mislead a purely register-based reading:
+
+- **Do not infer "stalled on a hard stop" from current alone.** The rig has no
+  mechanical locks, only optical switches; X/Y are belt driven (5–25 mA at
+  rest), Z is not and needs holding torque (**315 mA** at rest). The earlier
+  "Z reverse hit a hard stop" conclusion is withdrawn.
+- **`E4H` (limit enable) looks power-cycle-scoped.** Writing `E4H=0` (readback
+  confirmed) did not change X-reverse behaviour, so that experiment could not
+  prove anything and must be repeated after a power cycle.
+
+**One-directional ban already exists on X/Z** (YL42B) — at each end the
+into-limit direction is refused while the opposite direction moves normally
+(verified four ways). **Y (ZETA v2) behaves differently: while its limit input
+is asserted it refuses *all* motion and does not energise the motor at all**
+(0–3 mA, never reaches `status=1`); a power cycle does not clear it because the
+axis is still sitting on the switch, and only physically pushing the carriage
+off the switch recovers it. Verified 2026-12-09 after a manual push restored
+Y (reverse nudge −499 steps, 598 mA peak). **So on Y, touching a limit costs a
+manual intervention.** Decision (2026-12-09): Y uses a **software travel window**
+instead of the hardware switch — `soft_limit` in the registry yaml plus a
+`set_soft_origin(parked_at=start|end)` calibration action. Until calibrated the
+axis **refuses all motion (fail-closed)**, because absolute coordinates drift by
+whole encoder turns per power cycle (80 mm each on X/Y) so the window has to be
+anchored to a physical reference every boot. **That anchor is homing**: `0Fh`
+drives to the limit switch and zeroes there (X repeats to 0 steps; Y lands at 39
+steps), and crucially **homing does not trip Y's limit strike** — verified on
+hardware 2026-12-09. So the per-boot sequence is just "send `home` to each axis",
+after which the driver auto-builds the soft window and reports `homed: true`;
+no human calibration is needed. `set_soft_origin` remains as a fallback. Z (YL42B) must **not** have a soft window — as the pipetting axis it has to
+travel down freely. Its home `0` sits at the **bottom** of travel though, and
+parking on the bottom switch is both awkward and unsafe, so the fix is a
+post-home **park offset** (`home_offset_steps: -163840` = 5 cm up) applied by the
+caller after homing completes; travel itself stays unrestricted. X needs no soft
+limit either; it keeps the learned endpoint plus a 2 mm margin.
+
+**Therefore the fix belongs in software, as a learned endpoint.** Absolute
+positions **drift by whole encoder turns** across power cycles: in a clean test
+(power cycle, nothing hand-moved) X went `16883` → `496`, a difference of
+`16387 ≈ 16384` — exactly one revolution — while Y/Z happened not to cross a
+turn boundary and did not move. That matches the manual (`0x01/0x02` initialise
+to the single-turn encoder angle), so **the stroke in steps is trustworthy but
+the zero is not**. A calibrated window must therefore never be converted to
+absolute steps in yaml; endpoints are learned at runtime and are valid only for
+the current power cycle. `LaiyuXyzDriver` keeps `TravelState`: a target that was *accepted,
+driven toward, then stopped short* for 2 consecutive reads becomes an endpoint
+for that direction only; `move_to_position` refuses targets past it and reports
+`travel_limit` / `travel_limit_steps` / `travel_stroke_steps`. The "axis must
+have actually moved" requirement keeps a dropped `FC10` from being mistaken
+for an endpoint.
+
 ## SOPA pipette: status is the second byte, frames are a fixed 13 bytes
 
 **Status: mostly resolved.** The original bug (`status` read from the wrong

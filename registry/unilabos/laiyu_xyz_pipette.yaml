@@ -8,6 +8,9 @@ devices:
     axis: X
     steps_per_rev: 16384
     lead_mm: 80.0
+    # 归零速度（rpm）。手册 0Fh：定点模式下写入的值就是归零速度。
+    # Z 的 3276.8 步/mm 让同样行程耗时远大于 X/Y，所以 Z 用更高的归零速度。
+    home_speed: 30
 
     action_value_mappings:
       - action_name: get_status
@@ -53,7 +56,20 @@ devices:
       - action_name: stop
         description: Emergency stop (writes 0 to 0x0004; verified on hardware 2026-12-08)
       - action_name: home
-        description: Execute homing sequence (return to zero)
+        description: >-
+          Home the axis: drive to its limit switch at `speed` rpm, then zero the
+          position there (manual 5.1, register 0Fh — the written value IS the homing
+          speed). Verified 2026-12-09 on hardware: X repeats to 0 steps, Y lands at 39
+          steps and — unlike a position-mode move into the switch — does NOT trip the
+          ZETAVQ "limit strike". Use this at power-up to re-establish the origin.
+        goal_schema:
+          type: object
+          properties:
+            speed:
+              type: integer
+              minimum: 1
+              maximum: 1000
+              description: Homing speed in rpm; defaults to the axis home_speed
 
     status_types:
       - status
@@ -62,6 +78,13 @@ devices:
       - speed
       - current_ma
       - axis
+      # 行程端点：驱动器在端点**不报** status 3/4（2026-12-09 实机，六个方向只有
+      # X 正向报 3），所以端点靠"写目标成功但位移为 0"在运行时学出来。
+      # 注意绝对步数只在**一轮上电内**有效（0x01/0x02 初值 = 上电时单圈编码器角度），
+      # 因此不要把标定窗口写死在这里。
+      - travel_limit
+      - travel_limit_steps
+      - travel_stroke_steps
 
   - device_type: stepper_motor.laiyu_xyz.Y
     description: Laiyu XYZ Stepper Motor - Y Axis (RS-485 Modbus RTU, 115200)
@@ -72,6 +95,34 @@ devices:
     axis: Y
     steps_per_rev: 16384
     lead_mm: 80.0
+    # 归零速度（rpm）。手册 0Fh：定点模式下写入的值就是归零速度。
+    # Z 的 3276.8 步/mm 让同样行程耗时远大于 X/Y，所以 Z 用更高的归零速度。
+    home_speed: 30
+
+    # Y 是 ZETAVQ v2 固件：光电限位一被压住就**整体罢工**（两个方向都拒绝、不出力、
+    # 断电也不恢复，必须人工把滑车推离开关）。所以 Y 一次都不能撞限位，改用软限位。
+    # 详见 docs/notes/2026-12-09-laiyu-limit-switch-bench.md §3.2。
+    #
+    # stroke_steps = 48655，**保守取值**（窗口宁小勿大）：
+    #   导程已实测确认（2026-12-09，走固定步数量实际距离）：
+    #     X 49168 步 = 240 mm → 79.98 mm/rev；Y 32768 步 = 160 mm → 80.00 mm/rev
+    #   即 lead_mm=80、204.8 步/mm **是对的**（此前"lead 可能为 82.5"的怀疑由粗测行程
+    #   反推而来，已被这次直接测量否定）。
+    #   Y 行程按尺量 24.5 cm，名义折算 50176 步；但同类尺量对 X 偏高约 3%，
+    #   故仍取保守值 48655（少走约 7 mm，换来永远碰不到那个"一撞就罢工"的开关）。
+    # margin_steps = 2 mm 安全余量 × 204.8 ≈ 409，两端各内缩
+    #
+    # ⚠️ 绝对坐标会整圈漂移（16384 步 = 80 mm，实测过一次上电跳 16387 步），所以窗口
+    #    每轮上电都要重新建立 —— 但**不需要人工**：上电后发一次 home，归零会把开关处
+    #    设为原点 0，窗口随自动建立为 [margin, stroke-margin]（Y 实测落在 39 步）。
+    #    未建立窗口前该轴拒绝一切运动（fail-closed）。
+    #    （`set_soft_origin` 保留为备用：无归零条件时可按人工参考位标定。）
+    # direction = -1：**实测归零总是朝正向开关走并就地清零**，所以原点在行程正端，
+    # 可走方向是负向；窗口 = [-stroke+margin, -margin] = [-48246, -409]。
+    soft_limit:
+      stroke_steps: 48655
+      margin_steps: 409
+      direction: -1
 
     action_value_mappings:
       - action_name: get_status
@@ -107,7 +158,34 @@ devices:
       - action_name: stop
         description: Emergency stop (writes 0 to 0x0004; verified on hardware 2026-12-08)
       - action_name: home
-        description: Execute homing sequence
+        description: >-
+          Home the axis: drive to its limit switch at `speed` rpm, then zero the
+          position there (manual 5.1, register 0Fh — the written value IS the homing
+          speed). Verified 2026-12-09 on hardware: X repeats to 0 steps, Y lands at 39
+          steps and — unlike a position-mode move into the switch — does NOT trip the
+          ZETAVQ "limit strike". Use this at power-up to re-establish the origin.
+        goal_schema:
+          type: object
+          properties:
+            speed:
+              type: integer
+              minimum: 1
+              maximum: 1000
+              description: Homing speed in rpm; defaults to the axis home_speed
+      - action_name: set_soft_origin
+        description: >-
+          Calibrate the soft travel window from the current position. Required once
+          per power cycle because absolute step coordinates drift by whole encoder
+          turns. Refuses all motion until calibrated.
+        goal_schema:
+          type: object
+          properties:
+            parked_at:
+              type: string
+              enum: [start, end]
+              default: start
+              description: Which end of the soft window the parked position represents
+          required: [parked_at]
 
     status_types:
       - status
@@ -116,6 +194,16 @@ devices:
       - speed
       - current_ma
       - axis
+      # 行程端点：驱动器在端点**不报** status 3/4（2026-12-09 实机，六个方向只有
+      # X 正向报 3），所以端点靠"写目标成功但位移为 0"在运行时学出来。
+      # 注意绝对步数只在**一轮上电内**有效（0x01/0x02 初值 = 上电时单圈编码器角度），
+      # 因此不要把标定窗口写死在这里。
+      - travel_limit
+      - travel_limit_steps
+      - travel_stroke_steps
+      # 软限位窗口（标定后才有值），便于上位机核对
+      - soft_limit_min_steps
+      - soft_limit_max_steps
 
   - device_type: stepper_motor.laiyu_xyz.Z
     description: Laiyu XYZ Stepper Motor - Z Axis (RS-485 Modbus RTU, 115200)
@@ -126,6 +214,16 @@ devices:
     axis: Z
     steps_per_rev: 16384
     lead_mm: 5.0
+    # 归零速度（rpm）。手册 0Fh：定点模式下写入的值就是归零速度。
+    # Z 的 3276.8 步/mm 让同样行程耗时远大于 X/Y，所以 Z 用更高的归零速度。
+    home_speed: 50
+
+    # Z **不设软限位**：移液时本来就要往下走，行程不能限制。
+    # 但归零点在**底部**开关，归零后贴在底部会压着开关、也不好用，
+    # 所以把**停靠位**抬到离底 5 cm：-163840 步 = -5 cm × 3276.8（负向=朝上）。
+    # 归零动作只发一帧，"退到停靠位"是第二步，由调用方在归零完成后
+    # 向 home_offset_steps 发一次 move_to_position。
+    home_offset_steps: -163840
 
     action_value_mappings:
       - action_name: get_status
@@ -161,7 +259,20 @@ devices:
       - action_name: stop
         description: Emergency stop (writes 0 to 0x0004; verified on hardware 2026-12-08)
       - action_name: home
-        description: Execute homing sequence
+        description: >-
+          Home the axis: drive to its limit switch at `speed` rpm, then zero the
+          position there (manual 5.1, register 0Fh — the written value IS the homing
+          speed). Verified 2026-12-09 on hardware: X repeats to 0 steps, Y lands at 39
+          steps and — unlike a position-mode move into the switch — does NOT trip the
+          ZETAVQ "limit strike". Use this at power-up to re-establish the origin.
+        goal_schema:
+          type: object
+          properties:
+            speed:
+              type: integer
+              minimum: 1
+              maximum: 1000
+              description: Homing speed in rpm; defaults to the axis home_speed
 
     status_types:
       - status
@@ -170,6 +281,13 @@ devices:
       - speed
       - current_ma
       - axis
+      # 行程端点：驱动器在端点**不报** status 3/4（2026-12-09 实机，六个方向只有
+      # X 正向报 3），所以端点靠"写目标成功但位移为 0"在运行时学出来。
+      # 注意绝对步数只在**一轮上电内**有效（0x01/0x02 初值 = 上电时单圈编码器角度），
+      # 因此不要把标定窗口写死在这里。
+      - travel_limit
+      - travel_limit_steps
+      - travel_stroke_steps
 
   - device_type: pipette.sopa.YYQ
     description: SOPA Pneumatic Pipette YYQ (RS-485 ASCII, shared bus with XYZ)
