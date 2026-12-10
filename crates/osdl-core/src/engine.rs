@@ -103,6 +103,8 @@ pub struct MediaSourceState {
     pub endpoints: Vec<MediaEndpoint>,
     #[serde(skip)]
     pub v4l2: Option<Arc<V4l2Capture>>,
+    #[serde(skip)]
+    pub channels: HashMap<String, Arc<V4l2Capture>>,
 }
 
 const READ_ONLY_ADAPTER: &str = "read_only";
@@ -145,7 +147,20 @@ impl EngineHandle {
     }
 
     pub async fn get_media_source(&self, source_id: &str) -> Option<MediaSourceState> {
-        self.media_sources.read().await.get(source_id).cloned()
+        let sources = self.media_sources.read().await;
+        if let Some(source) = sources.get(source_id) {
+            return Some(source.clone());
+        }
+        let (base_id, channel) = source_id.rsplit_once(':')?;
+        let source = sources.get(base_id)?;
+        let capture = source.channels.get(channel)?.clone();
+        Some(MediaSourceState {
+            id: source_id.to_owned(),
+            description: source.description.clone(),
+            endpoints: Vec::new(),
+            v4l2: Some(capture),
+            channels: HashMap::new(),
+        })
     }
 
     /// Get a reference to the event store (for querying logs).

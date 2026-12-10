@@ -12,6 +12,15 @@ use super::is_valid_media_path_name;
 mod capture;
 pub use capture::V4l2Capture;
 
+/// Video pixel format and encoding pipeline for a local V4L2 capture node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum V4l2StreamKind {
+    ColorMjpeg,
+    DepthZ16,
+    InfraredGrey,
+}
+
 /// A local MJPEG color capture source encoded on demand for remote playback.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -19,6 +28,12 @@ pub struct V4l2CameraConfig {
     pub id: String,
     pub description: Option<String>,
     pub device: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth_device: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ir_device: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_device: Option<PathBuf>,
     pub width: u16,
     pub height: u16,
     pub frames_per_second: u8,
@@ -34,6 +49,17 @@ impl V4l2CameraConfig {
                 "V4L2 source {} requires a device under /dev",
                 self.id
             ));
+        }
+        for channel in [&self.depth_device, &self.ir_device, &self.color_device]
+            .into_iter()
+            .flatten()
+        {
+            if !is_device_path(channel) {
+                return Err(format!(
+                    "V4L2 source {} requires channel devices under /dev",
+                    self.id
+                ));
+            }
         }
         if self.width == 0
             || self.height == 0
@@ -52,6 +78,34 @@ impl V4l2CameraConfig {
     pub fn supports_mjpeg(&self) -> Result<bool> {
         supports_capture(&self.device, &[*b"MJPG"])
     }
+
+    pub fn detect_stream_kind(&self) -> Result<V4l2StreamKind> {
+        detect_device_stream_kind(&self.device)
+    }
+
+    pub fn supports_channel(&self, device: &Path, kind: V4l2StreamKind) -> Result<bool> {
+        match kind {
+            V4l2StreamKind::ColorMjpeg => supports_capture(device, &[*b"MJPG"]),
+            V4l2StreamKind::DepthZ16 => supports_capture(device, &[*b"Z16 "]),
+            V4l2StreamKind::InfraredGrey => supports_capture(device, &[*b"GREY"]),
+        }
+    }
+}
+
+fn detect_device_stream_kind(device: &Path) -> Result<V4l2StreamKind> {
+    if supports_capture(device, &[*b"Z16 "])? {
+        return Ok(V4l2StreamKind::DepthZ16);
+    }
+    if supports_capture(device, &[*b"GREY"])? {
+        return Ok(V4l2StreamKind::InfraredGrey);
+    }
+    if supports_capture(device, &[*b"MJPG"])? {
+        return Ok(V4l2StreamKind::ColorMjpeg);
+    }
+    Err(Error::new(
+        ErrorKind::Unsupported,
+        "V4L2 device does not offer MJPG, Z16, or GREY capture",
+    ))
 }
 
 fn is_device_path(path: &Path) -> bool {
@@ -65,6 +119,8 @@ fn is_device_path(path: &Path) -> bool {
 #[serde(deny_unknown_fields)]
 pub struct DepthCamera {
     depth_device: PathBuf,
+    #[serde(default)]
+    ir_device: Option<PathBuf>,
     color_device: Option<PathBuf>,
 }
 
@@ -73,10 +129,21 @@ impl DepthCamera {
         self.color_device.as_deref() == Some(device)
     }
 
+    pub(crate) fn matches_camera(&self, camera: &V4l2CameraConfig) -> bool {
+        self.matches_color_device(&camera.device)
+            || self.depth_device == camera.device
+            || self.ir_device.as_deref() == Some(camera.device.as_path())
+            || camera.depth_device.as_deref() == Some(self.depth_device.as_path())
+            || (self.color_device.is_some() && self.color_device == camera.color_device)
+    }
+
     pub fn validate(&self) -> Result<()> {
         if is_device_path(&self.depth_device)
+            && self.ir_device.as_deref().is_none_or(is_device_path)
             && self.color_device.as_deref().is_none_or(is_device_path)
+            && self.ir_device.as_ref() != Some(&self.depth_device)
             && self.color_device.as_ref() != Some(&self.depth_device)
+            && (self.ir_device.is_none() || self.ir_device != self.color_device)
         {
             Ok(())
         } else {
@@ -96,6 +163,10 @@ impl DepthCamera {
             ));
         }
         let mut properties = HashMap::from([("depth_available".into(), Value::Bool(true))]);
+        if let Some(ir) = &self.ir_device {
+            let available = supports_capture(ir, &[*b"GREY", *b"Y16 "]).unwrap_or(false);
+            properties.insert("ir_available".into(), Value::Bool(available));
+        }
         if let Some(color) = &self.color_device {
             let available = supports_capture(color, &[*b"MJPG", *b"YUYV"]).unwrap_or(false);
             properties.insert("color_available".into(), Value::Bool(available));

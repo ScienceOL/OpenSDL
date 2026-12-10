@@ -55,6 +55,7 @@ pub(crate) struct SnapshotTransport {
     pub camera_id: String,
     pub root: PathBuf,
     pub input: CaptureInput,
+    pub channels: HashMap<String, CaptureInput>,
 }
 
 #[async_trait::async_trait]
@@ -79,7 +80,14 @@ impl Transport for SnapshotTransport {
         let command: SnapshotCommand =
             serde_json::from_slice(bytes).map_err(|_| "invalid snapshot command")?;
         command.check_camera(&self.camera_id)?;
-        let jpeg = self.input.jpeg().await?;
+        let input = match command.channel.as_deref() {
+            Some(channel) => self
+                .channels
+                .get(channel)
+                .ok_or_else(|| format!("camera channel '{channel}' unavailable"))?,
+            None => &self.input,
+        };
+        let jpeg = input.jpeg().await?;
         let capture = Capture::save(&self.root, &self.camera_id, jpeg).await?;
         Ok(Some(command.complete(&capture)))
     }
@@ -96,14 +104,23 @@ pub(crate) struct SnapshotCommand {
     op: Operation,
     command_id: String,
     device_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    channel: Option<String>,
 }
 
 impl SnapshotCommand {
     pub(crate) fn encode(command: &DeviceCommand) -> Result<Vec<u8>, String> {
+        let channel = command
+            .params
+            .get("channel")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
         serde_json::to_vec(&Self {
             op: Operation::Snapshot,
             command_id: command.command_id.clone(),
             device_id: command.device_id.clone(),
+            channel,
         })
         .map_err(|_| "cannot encode snapshot command".into())
     }

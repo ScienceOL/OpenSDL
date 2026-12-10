@@ -119,7 +119,7 @@ impl EngineHandle {
         // Pair identical configured paths even while the device link is absent.
         let paired = self.config.media_sources.iter().any(|source| match source {
             MediaSourceConfig::V4l2Camera(camera) if camera.id == id => {
-                probe.matches_color_device(&camera.device)
+                probe.matches_camera(camera)
             }
             _ => false,
         });

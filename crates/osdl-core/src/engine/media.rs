@@ -4,7 +4,7 @@ use crate::media::{
     mediamtx::MediamtxProcess,
     onvif_camera::{OnvifCameraConfig, OnvifControlConfig},
     snapshot::{self, CaptureInput, SnapshotTransport},
-    v4l2::V4l2Capture,
+    v4l2::{V4l2Capture, V4l2StreamKind},
     Location, MediaSourceConfig, Protocol,
 };
 use crate::protocol::Device;
@@ -110,9 +110,13 @@ impl OsdlEngine {
             .snapshot_root()
             .unwrap_or_else(|| std::env::temp_dir().join("osdl-snapshots"));
         for src in &cfg.media_sources {
-            let (endpoints, v4l2) = match src {
+            let (endpoints, v4l2, channels) = match src {
                 MediaSourceConfig::OnvifCamera(_) if proc.is_some() => {
-                    (src.endpoints(&gateway.advertise_host, &gateway.ports), None)
+                    (
+                        src.endpoints(&gateway.advertise_host, &gateway.ports),
+                        None,
+                        HashMap::new(),
+                    )
                 }
                 MediaSourceConfig::OnvifCamera(_) => continue,
                 MediaSourceConfig::V4l2Camera(camera) => {
@@ -120,27 +124,73 @@ impl OsdlEngine {
                         log::warn!("V4L2 source {} requires an FFmpeg binary", src.id());
                         continue;
                     };
-                    if !matches!(camera.supports_mjpeg(), Ok(true)) {
-                        log::warn!("V4L2 source {} cannot open MJPEG capture", src.id());
+                    let Ok(stream_kind) = camera.detect_stream_kind() else {
+                        log::warn!("V4L2 source {} cannot open supported capture", src.id());
                         continue;
-                    }
+                    };
                     let device = match std::fs::canonicalize(&camera.device) {
                         Ok(device) => device,
                         Err(_) => continue,
                     };
-                    if !capture_paths.insert(device) {
+                    if !capture_paths.insert(device.clone()) {
                         log::warn!(
                             "V4L2 source {} duplicates a configured capture device",
                             src.id()
                         );
                         continue;
                     }
+                    let main_capture = Arc::new(V4l2Capture::with_stream_kind(
+                        executable.to_owned(),
+                        camera.clone(),
+                        stream_kind,
+                    ));
+                    let mut channels = HashMap::new();
+                    for (channel_name, channel_path, channel_kind) in [
+                        ("depth", &camera.depth_device, V4l2StreamKind::DepthZ16),
+                        ("ir", &camera.ir_device, V4l2StreamKind::InfraredGrey),
+                        ("color", &camera.color_device, V4l2StreamKind::ColorMjpeg),
+                    ] {
+                        let Some(path) = channel_path else {
+                            continue;
+                        };
+                        let Ok(canon) = std::fs::canonicalize(path) else {
+                            continue;
+                        };
+                        if canon == device {
+                            channels.insert(channel_name.to_owned(), main_capture.clone());
+                            continue;
+                        }
+                        if !matches!(camera.supports_channel(path, channel_kind), Ok(true)) {
+                            log::warn!(
+                                "V4L2 source {} channel {} cannot open capture",
+                                src.id(),
+                                channel_name
+                            );
+                            continue;
+                        }
+                        if !capture_paths.insert(canon) {
+                            log::warn!(
+                                "V4L2 source {} channel {} duplicates a capture device",
+                                src.id(),
+                                channel_name
+                            );
+                            continue;
+                        }
+                        let mut channel_cfg = camera.clone();
+                        channel_cfg.device = path.clone();
+                        channels.insert(
+                            channel_name.to_owned(),
+                            Arc::new(V4l2Capture::with_stream_kind(
+                                executable.to_owned(),
+                                channel_cfg,
+                                channel_kind,
+                            )),
+                        );
+                    }
                     (
                         Vec::new(),
-                        Some(Arc::new(V4l2Capture::new(
-                            executable.to_owned(),
-                            camera.clone(),
-                        ))),
+                        Some(main_capture),
+                        channels,
                     )
                 }
             };
@@ -149,6 +199,7 @@ impl OsdlEngine {
                 description: src.description().to_string(),
                 endpoints,
                 v4l2,
+                channels,
             };
             if let MediaSourceConfig::OnvifCamera(camera) = src {
                 if let Some(control) = &camera.control {
@@ -163,10 +214,16 @@ impl OsdlEngine {
                         .await;
                 }
             } else if let Some(camera) = &source.v4l2 {
+                let channel_inputs = source
+                    .channels
+                    .iter()
+                    .map(|(k, v)| (k.clone(), CaptureInput::V4l2(v.clone())))
+                    .collect();
                 self.register_capture_device(
                     &source.id,
                     &source.description,
                     CaptureInput::V4l2(camera.clone()),
+                    channel_inputs,
                     &snapshot_root,
                 )
                 .await;
@@ -233,6 +290,7 @@ impl OsdlEngine {
         id: &str,
         description: &str,
         input: CaptureInput,
+        channels: HashMap<String, CaptureInput>,
         root: &Path,
     ) {
         let transport_id = snapshot::transport_id_for(id);
@@ -240,6 +298,7 @@ impl OsdlEngine {
             camera_id: id.into(),
             root: root.to_owned(),
             input,
+            channels,
         });
         self.handle
             .transports
@@ -333,6 +392,7 @@ mod tests {
                     executable: snapshot::tests::fake_ffmpeg(directory.path(), &jpeg),
                     url: "rtsp://127.0.0.1:8554/camera".into(),
                 },
+                HashMap::new(),
                 &snapshot_root,
             )
         };
@@ -425,6 +485,7 @@ mod tests {
                     executable: snapshot::tests::fake_ffmpeg(directory.path(), &jpeg),
                     url: "rtsp://127.0.0.1:8554/color".into(),
                 },
+                HashMap::new(),
                 &engine.handle().snapshot_root().unwrap(),
             )
             .await;
@@ -453,5 +514,65 @@ mod tests {
         let path = data["properties"]["snapshot_path"].as_str().unwrap();
         assert_eq!(std::fs::read(path).unwrap(), jpeg);
         assert!(handle.send_command(command("ptz_move")).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn depth_camera_channel_snapshot_selects_requested_channel_input() {
+        let directory = tempfile::tempdir().unwrap();
+        let depth_jpeg = [0xff, 0xd8, 0xff, 0xe0, 0x01, 0xff, 0xd9];
+        let ir_jpeg = [0xff, 0xd8, 0xff, 0xe0, 0x02, 0xff, 0xd9];
+        let depth_dir = directory.path().join("depth");
+        let ir_dir = directory.path().join("ir");
+        std::fs::create_dir_all(&depth_dir).unwrap();
+        std::fs::create_dir_all(&ir_dir).unwrap();
+        let config: MediaSourceConfig = serde_yaml::from_str(
+            "kind: v4l2_camera\nid: gemini-335\ndevice: /dev/opensdl/gemini-335-depth\ndepth_device: /dev/opensdl/gemini-335-depth\nir_device: /dev/opensdl/gemini-335-ir\ncolor_device: /dev/opensdl/gemini-335-color\nwidth: 640\nheight: 480\nframes_per_second: 15",
+        )
+        .unwrap();
+        assert!(config.validate().is_ok());
+        let engine = OsdlEngine::new(
+            OsdlConfig {
+                data_dir: Some(directory.path().into()),
+                media_sources: vec![config],
+                ..Default::default()
+            },
+            Vec::new(),
+        );
+        let handle = engine.handle();
+        let depth_input = CaptureInput::Rtsp {
+            executable: snapshot::tests::fake_ffmpeg(&depth_dir, &depth_jpeg),
+            url: "rtsp://127.0.0.1:8554/depth".into(),
+        };
+        let ir_input = CaptureInput::Rtsp {
+            executable: snapshot::tests::fake_ffmpeg(&ir_dir, &ir_jpeg),
+            url: "rtsp://127.0.0.1:8554/ir".into(),
+        };
+        engine
+            .register_capture_device(
+                "gemini-335",
+                "Orbbec Gemini 335",
+                depth_input.clone(),
+                HashMap::from([
+                    ("depth".into(), depth_input),
+                    ("ir".into(), ir_input),
+                ]),
+                &handle.snapshot_root().unwrap(),
+            )
+            .await;
+        let result = handle
+            .send_command(DeviceCommand {
+                command_id: "snap-ir".into(),
+                device_id: "gemini-335".into(),
+                action: "snapshot".into(),
+                params: serde_json::json!({ "channel": "ir" }),
+            })
+            .await
+            .unwrap();
+        assert_eq!(result.status, CommandStatus::Succeeded);
+        let path = result.data.unwrap()["properties"]["snapshot_path"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(std::fs::read(path).unwrap(), ir_jpeg);
     }
 }

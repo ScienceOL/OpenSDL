@@ -1,4 +1,4 @@
-use super::V4l2CameraConfig;
+use super::{V4l2CameraConfig, V4l2StreamKind};
 use crate::media::MAX_SNAPSHOT_BYTES;
 use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -20,6 +20,7 @@ type Active = Arc<Mutex<Option<FrameSender>>>;
 pub struct V4l2Capture {
     executable: PathBuf,
     config: V4l2CameraConfig,
+    stream_kind: V4l2StreamKind,
     active: Active,
 }
 
@@ -27,15 +28,26 @@ impl std::fmt::Debug for V4l2Capture {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("V4l2Capture")
             .field("id", &self.config.id)
+            .field("stream_kind", &self.stream_kind)
             .finish_non_exhaustive()
     }
 }
 
 impl V4l2Capture {
+    #[cfg(test)]
     pub(crate) fn new(executable: PathBuf, config: V4l2CameraConfig) -> Self {
+        Self::with_stream_kind(executable, config, V4l2StreamKind::ColorMjpeg)
+    }
+
+    pub(crate) fn with_stream_kind(
+        executable: PathBuf,
+        config: V4l2CameraConfig,
+        stream_kind: V4l2StreamKind,
+    ) -> Self {
         Self {
             executable,
             config,
+            stream_kind,
             active: Default::default(),
         }
     }
@@ -50,34 +62,87 @@ impl V4l2Capture {
 
     fn capture_command(&self) -> Command {
         let config = &self.config;
+        let size = format!("{}x{}", config.width, config.height);
+        let fps = config.frames_per_second.to_string();
         let mut command = Command::new(&self.executable);
-        command.args([
-            "-nostdin",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "v4l2",
-            "-input_format",
-            "mjpeg",
-            "-video_size",
-            &format!("{}x{}", config.width, config.height),
-            "-framerate",
-            &config.frames_per_second.to_string(),
-            "-i",
-        ]);
-        command.arg(&config.device).args([
-            "-map",
-            "0:v:0",
-            "-an",
-            "-c:v",
-            "copy",
-            "-flush_packets",
-            "1",
-            "-f",
-            "mpjpeg",
-            "pipe:1",
-        ]);
+        command.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-f", "v4l2"]);
+        match self.stream_kind {
+            V4l2StreamKind::ColorMjpeg => {
+                command
+                    .args(["-input_format", "mjpeg", "-video_size", &size, "-framerate", &fps, "-i"])
+                    .arg(&config.device)
+                    .args([
+                        "-map",
+                        "0:v:0",
+                        "-an",
+                        "-c:v",
+                        "copy",
+                        "-flush_packets",
+                        "1",
+                        "-f",
+                        "mpjpeg",
+                        "pipe:1",
+                    ]);
+            }
+            V4l2StreamKind::DepthZ16 => {
+                command
+                    .args([
+                        "-input_format",
+                        "gray16le",
+                        "-video_size",
+                        &size,
+                        "-framerate",
+                        &fps,
+                        "-i",
+                    ])
+                    .arg(&config.device)
+                    .args([
+                        "-map",
+                        "0:v:0",
+                        "-an",
+                        "-vf",
+                        "lut=y=if(lt(val\\,150)\\,0\\,clip(65535-(val-150)*58000/1850\\,4096\\,65535)),format=yuv420p,pseudocolor=preset=turbo,format=yuvj420p",
+                        "-c:v",
+                        "mjpeg",
+                        "-q:v",
+                        "5",
+                        "-flush_packets",
+                        "1",
+                        "-f",
+                        "mpjpeg",
+                        "pipe:1",
+                    ]);
+            }
+            V4l2StreamKind::InfraredGrey => {
+                command
+                    .args([
+                        "-input_format",
+                        "gray",
+                        "-video_size",
+                        &size,
+                        "-framerate",
+                        &fps,
+                        "-i",
+                    ])
+                    .arg(&config.device)
+                    .args([
+                        "-map",
+                        "0:v:0",
+                        "-an",
+                        "-vf",
+                        "format=yuvj420p",
+                        "-c:v",
+                        "mjpeg",
+                        "-q:v",
+                        "5",
+                        "-flush_packets",
+                        "1",
+                        "-f",
+                        "mpjpeg",
+                        "pipe:1",
+                    ]);
+            }
+        }
         command
     }
 
@@ -261,6 +326,9 @@ mod tests {
             id: "color".into(),
             description: None,
             device: "/dev/video0".into(),
+            depth_device: None,
+            ir_device: None,
+            color_device: None,
             width: 640,
             height: 480,
             frames_per_second: 15,
