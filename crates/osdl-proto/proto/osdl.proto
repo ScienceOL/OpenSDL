@@ -204,6 +204,7 @@ message WorkerStatus {
   optional float cpu_percent = 4;
   optional uint64 memory_used_bytes = 5;
   optional uint64 memory_total_bytes = 6;
+  optional string os = 7;
 }
 
 message GetDeviceRequest {

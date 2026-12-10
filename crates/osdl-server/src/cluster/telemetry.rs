@@ -66,6 +66,7 @@ impl WorkerTelemetry {
             cpu_percent,
             memory_used_bytes: memory.map(|(used, _)| used),
             memory_total_bytes: memory.map(|(_, total)| total),
+            os: current_os(),
         };
         *last = Some(Sample {
             at,
@@ -73,6 +74,15 @@ impl WorkerTelemetry {
             status: status.clone(),
         });
         status
+    }
+}
+
+fn current_os() -> Option<String> {
+    match std::env::consts::OS {
+        "linux" => Some("linux".into()),
+        "windows" => Some("windows".into()),
+        "macos" => Some("macos".into()),
+        _ => None,
     }
 }
 
@@ -184,6 +194,7 @@ mod tests {
         assert_eq!(initial.id, "fixture-worker");
         assert!(initial.available);
         assert_eq!(initial.cpu_percent, None);
+        assert_eq!(initial.os, current_os());
         assert_eq!(telemetry.sample("fixture-worker"), initial);
     }
 
