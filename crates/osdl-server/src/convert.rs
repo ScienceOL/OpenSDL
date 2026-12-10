@@ -49,12 +49,12 @@ pub fn device_to_pb(d: &CoreDevice) -> pb::Device {
         || d.properties.contains_key("simulation_asset")
     {
         hashmap_to_struct(&d.properties)
-    } else if let Some(model) = d.model.as_ref().filter(|model| model.is_valid()) {
-        let mut merged = d.properties.clone();
-        apply_model_properties(&mut merged, model);
-        hashmap_to_struct(&merged)
-    } else if let Some(model) =
-        default_model_for_device(&d.device_type, d.role.as_deref(), &d.description)
+    } else if let Some(model) = d
+        .model
+        .as_ref()
+        .filter(|model| model.is_valid())
+        .cloned()
+        .or_else(|| default_model_for_device(&d.device_type, d.role.as_deref(), &d.description))
     {
         let mut merged = d.properties.clone();
         apply_model_properties(&mut merged, &model);

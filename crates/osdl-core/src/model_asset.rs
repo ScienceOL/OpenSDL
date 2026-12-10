@@ -143,16 +143,16 @@ pub fn default_model_for_device(
         || device_type_lower.starts_with("pipette.")
         || role_ref == Some("pipette")
     {
-        return Some(DeviceModelAsset::opensdl_usd("pipette", "1.0.0"));
+        return Some(DeviceModelAsset::opensdl_usd("pipette", "1.0.2"));
     }
     if device_type_lower.starts_with("syringe_pump.")
         || device_type_lower.starts_with("syringe_pump_with_valve.")
         || role_ref == Some("syringe_pump")
     {
-        return Some(DeviceModelAsset::opensdl_usd("syringe-pump", "1.0.0"));
+        return Some(DeviceModelAsset::opensdl_usd("syringe-pump", "1.0.2"));
     }
     if role_ref == Some("stirrer") || device_type_lower.contains("stir") {
-        return Some(DeviceModelAsset::opensdl_usd("heated-stirrer", "1.0.0"));
+        return Some(DeviceModelAsset::opensdl_usd("heated-stirrer", "1.0.2"));
     }
     if role_ref == Some("drain_valve") || device_type_lower == "stepper_motor.chinwe.emm5" {
         return Some(DeviceModelAsset::opensdl_usd("xyz-linear-stage", "1.0.0"));
@@ -242,102 +242,123 @@ mod tests {
     #[test]
     fn default_models_cover_known_hardware_and_return_none_for_unknown() {
         let cases = [
-            ("elite.es66", None, "", Some("elite-es66-robot")),
+            ("elite.es66", None, "", Some(("elite-es66-robot", "1.0.0"))),
             (
                 "custom.arm",
                 Some("robot_arm"),
                 "",
-                Some("elite-es66-robot"),
+                Some(("elite-es66-robot", "1.0.0")),
             ),
-            ("custom.arm", Some("robot"), "", Some("elite-es66-robot")),
-            ("prcxi.sc9300", None, "", Some("prcxi-sc9300-workstation")),
-            ("jialeme.qpcr", None, "", Some("thermal-cycler")),
+            (
+                "custom.arm",
+                Some("robot"),
+                "",
+                Some(("elite-es66-robot", "1.0.0")),
+            ),
+            (
+                "prcxi.sc9300",
+                None,
+                "",
+                Some(("prcxi-sc9300-workstation", "1.0.0")),
+            ),
+            ("jialeme.qpcr", None, "", Some(("thermal-cycler", "1.0.0"))),
             (
                 "onvif_camera_ptz",
                 Some("camera"),
                 "",
-                Some("onvif-ptz-camera"),
+                Some(("onvif-ptz-camera", "1.0.0")),
             ),
-            ("onvif_ptz", None, "", Some("onvif-ptz-camera")),
+            ("onvif_ptz", None, "", Some(("onvif-ptz-camera", "1.0.0"))),
             (
                 "v4l2.depth_camera",
                 Some("camera"),
                 "",
-                Some("orbbec-gemini-335"),
+                Some(("orbbec-gemini-335", "1.0.0")),
             ),
             (
                 "camera",
                 Some("camera"),
                 "Orbbec Gemini 335",
-                Some("orbbec-gemini-335"),
+                Some(("orbbec-gemini-335", "1.0.0")),
             ),
             (
                 "stepper_motor.laiyu_xyz.X",
                 None,
                 "",
-                Some("xyz-linear-stage"),
+                Some(("xyz-linear-stage", "1.0.0")),
             ),
             (
                 "stepper_motor.laiyu_xyz.Y",
                 None,
                 "",
-                Some("xyz-linear-stage"),
+                Some(("xyz-linear-stage", "1.0.0")),
             ),
             (
                 "stepper_motor.laiyu_xyz.Z",
                 None,
                 "",
-                Some("xyz-linear-stage"),
+                Some(("xyz-linear-stage", "1.0.0")),
             ),
-            ("pipette.sopa.YYQ", None, "", Some("pipette")),
-            ("pipette.custom.v2", None, "", Some("pipette")),
-            ("custom.device", Some("pipette"), "", Some("pipette")),
-            ("syringe_pump.chinwe.pump1", None, "", Some("syringe-pump")),
+            ("pipette.sopa.YYQ", None, "", Some(("pipette", "1.0.2"))),
+            ("pipette.custom.v2", None, "", Some(("pipette", "1.0.2"))),
+            ("custom.device", Some("pipette"), "", Some(("pipette", "1.0.2"))),
+            (
+                "syringe_pump.chinwe.pump1",
+                None,
+                "",
+                Some(("syringe-pump", "1.0.2")),
+            ),
             (
                 "syringe_pump_with_valve.runze.SY03B-T06",
                 None,
                 "",
-                Some("syringe-pump"),
+                Some(("syringe-pump", "1.0.2")),
             ),
             (
                 "custom.pump",
                 Some("syringe_pump"),
                 "",
-                Some("syringe-pump"),
+                Some(("syringe-pump", "1.0.2")),
             ),
             (
                 "stepper_motor.chinwe.emm4",
                 Some("stirrer"),
                 "",
-                Some("heated-stirrer"),
+                Some(("heated-stirrer", "1.0.2")),
             ),
-            ("heater_stirrer_dalong", None, "", Some("heated-stirrer")),
+            (
+                "heater_stirrer_dalong",
+                None,
+                "",
+                Some(("heated-stirrer", "1.0.2")),
+            ),
             (
                 "stepper_motor.chinwe.emm5",
                 None,
                 "",
-                Some("xyz-linear-stage"),
+                Some(("xyz-linear-stage", "1.0.0")),
             ),
             (
                 "custom.valve",
                 Some("drain_valve"),
                 "",
-                Some("xyz-linear-stage"),
+                Some(("xyz-linear-stage", "1.0.0")),
             ),
             ("sensor.chinwe.xkc", None, "", None),
             ("unknown.instrument", None, "Mystery box", None),
         ];
 
-        for (device_type, role, description, expected_name) in cases {
+        for (device_type, role, description, expected) in cases {
             let model = default_model_for_device(device_type, role, description);
             assert_eq!(
-                model.as_ref().map(|item| item.name.as_str()),
-                expected_name,
+                model
+                    .as_ref()
+                    .map(|item| (item.name.as_str(), item.version.as_str())),
+                expected,
                 "device_type={device_type} role={role:?} description={description}"
             );
             if let Some(asset) = model {
                 assert_eq!(asset.namespace, "opensdl");
-                assert_eq!(asset.version, "1.0.0");
                 assert_eq!(asset.format, ModelFormat::Usd);
                 assert!(asset.is_valid());
             }

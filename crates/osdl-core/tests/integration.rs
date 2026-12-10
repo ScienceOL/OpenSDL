@@ -745,48 +745,90 @@ fn test_shared_bus_decode_isolation() {
 
 #[test]
 fn test_unilabos_registry_declares_standard_model_assets() {
-    use osdl_core::model_asset::ModelFormat;
+    use osdl_core::model_asset::{default_model_for_device, ModelFormat};
+    use std::path::Path;
 
     let mut adapter = UniLabOsAdapter::new(DriverRegistry::with_builtins());
     adapter.load_registry("../../registry/unilabos").unwrap();
 
+    let canonical_package_version = |slug: &str| -> String {
+        for group in ["hardware", "instruments"] {
+            let manifest_path = format!("../../assets/{group}/{slug}/package/asset.yaml");
+            if Path::new(&manifest_path).exists() {
+                let raw = std::fs::read_to_string(&manifest_path)
+                    .unwrap_or_else(|err| panic!("failed to read {manifest_path}: {err}"));
+                let parsed: serde_json::Value = serde_json::from_str(&raw)
+                    .unwrap_or_else(|err| panic!("failed to parse {manifest_path}: {err}"));
+                return parsed["metadata"]["version"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("missing metadata.version in {manifest_path}"))
+                    .to_string();
+            }
+        }
+        panic!("no canonical VirtualAsset manifest found for opensdl/{slug}");
+    };
+
     let expected = [
-        ("stepper_motor.laiyu_xyz.X", Some("xyz-linear-stage")),
-        ("stepper_motor.laiyu_xyz.Y", Some("xyz-linear-stage")),
-        ("stepper_motor.laiyu_xyz.Z", Some("xyz-linear-stage")),
-        ("pipette.sopa.YYQ", Some("pipette")),
-        ("syringe_pump.chinwe.pump1", Some("syringe-pump")),
-        ("syringe_pump.chinwe.pump2", Some("syringe-pump")),
-        ("syringe_pump.chinwe.pump3", Some("syringe-pump")),
-        ("stepper_motor.chinwe.emm4", Some("heated-stirrer")),
-        ("stepper_motor.chinwe.emm5", Some("xyz-linear-stage")),
+        ("stepper_motor.laiyu_xyz.X", Some(("xyz-linear-stage", "1.0.0"))),
+        ("stepper_motor.laiyu_xyz.Y", Some(("xyz-linear-stage", "1.0.0"))),
+        ("stepper_motor.laiyu_xyz.Z", Some(("xyz-linear-stage", "1.0.0"))),
+        ("pipette.sopa.YYQ", Some(("pipette", "1.0.2"))),
+        ("syringe_pump.chinwe.pump1", Some(("syringe-pump", "1.0.2"))),
+        ("syringe_pump.chinwe.pump2", Some(("syringe-pump", "1.0.2"))),
+        ("syringe_pump.chinwe.pump3", Some(("syringe-pump", "1.0.2"))),
+        ("stepper_motor.chinwe.emm4", Some(("heated-stirrer", "1.0.2"))),
+        ("stepper_motor.chinwe.emm5", Some(("xyz-linear-stage", "1.0.0"))),
         (
             "syringe_pump_with_valve.runze.SY03B-T06",
-            Some("syringe-pump"),
+            Some(("syringe-pump", "1.0.2")),
         ),
         (
             "syringe_pump_with_valve.runze.SY03B-T08",
-            Some("syringe-pump"),
+            Some(("syringe-pump", "1.0.2")),
         ),
-        ("heater_stirrer_dalong", Some("heated-stirrer")),
+        ("heater_stirrer_dalong", Some(("heated-stirrer", "1.0.2"))),
         ("sensor.chinwe.xkc", None),
     ];
 
-    for (device_type, expected_name) in expected {
+    for (device_type, expected_model) in expected {
         let matched = adapter
             .match_hardware(device_type)
             .unwrap_or_else(|| panic!("expected registry match for {device_type}"));
         assert_eq!(
-            matched.model.as_ref().map(|model| model.name.as_str()),
-            expected_name,
+            matched
+                .model
+                .as_ref()
+                .map(|model| (model.name.as_str(), model.version.as_str())),
+            expected_model,
             "device_type={device_type}"
         );
         if let Some(model) = matched.model {
             assert_eq!(model.namespace, "opensdl");
-            assert_eq!(model.version, "1.0.0");
+            assert_eq!(model.version, canonical_package_version(&model.name));
             assert_eq!(model.format, ModelFormat::Usd);
             assert!(model.is_valid());
         }
+    }
+
+    for (device_type, role, description) in [
+        ("elite.es66", None, ""),
+        ("prcxi.sc9300", None, ""),
+        ("jialeme.qpcr", None, ""),
+        ("onvif_camera_ptz", Some("camera"), ""),
+        ("v4l2.depth_camera", Some("camera"), ""),
+        ("stepper_motor.laiyu_xyz.X", None, ""),
+        ("pipette.sopa.YYQ", None, ""),
+        ("syringe_pump.chinwe.pump1", None, ""),
+        ("heater_stirrer_dalong", None, ""),
+    ] {
+        let model = default_model_for_device(device_type, role, description)
+            .unwrap_or_else(|| panic!("expected default model for {device_type}"));
+        assert_eq!(
+            model.version,
+            canonical_package_version(&model.name),
+            "default_model_for_device version drifted from asset.yaml for {}",
+            model.name
+        );
     }
 }
 

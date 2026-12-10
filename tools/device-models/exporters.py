@@ -8,13 +8,22 @@ from pathlib import Path
 
 import numpy as np
 
-from geometry import HardwareModel, merge_geometry, normalize_vectors
+from geometry import HardwareModel, SubAssembly, merge_geometry, normalize_vectors
 
 
 GLB_MAGIC = 0x46546C67
 GLB_VERSION = 2
 CHUNK_JSON = 0x4E4F534A
 CHUNK_BIN = 0x004E4942
+
+
+def _group_meshes_by_material(
+    assembly: SubAssembly,
+) -> dict[str, list[tuple[np.ndarray, np.ndarray, np.ndarray]]]:
+    by_material: dict[str, list[tuple[np.ndarray, np.ndarray, np.ndarray]]] = {}
+    for part in assembly.parts:
+        by_material.setdefault(part.material, []).append((part.positions, part.normals, part.indices))
+    return by_material
 
 
 def export_glb(model: HardwareModel, destination: Path) -> int:
@@ -64,10 +73,7 @@ def export_glb(model: HardwareModel, destination: Path) -> int:
         return bv_idx
 
     for asm in model.assemblies:
-        by_mat: dict[str, list[tuple[np.ndarray, np.ndarray, np.ndarray]]] = {}
-        for part in asm.parts:
-            by_mat.setdefault(part.material, []).append((part.positions, part.normals, part.indices))
-
+        by_mat = _group_meshes_by_material(asm)
         primitives = []
         for mat_name, geom_list in by_mat.items():
             pos, nrm, idx = merge_geometry(geom_list)
@@ -228,9 +234,7 @@ def export_usda(model: HardwareModel, destination: Path) -> int:
         asm_id = _usd_id(asm.name)
         lines.append(f'    def Xform "{asm_id}"')
         lines.append("    {")
-        by_mat: dict[str, list[tuple[np.ndarray, np.ndarray, np.ndarray]]] = {}
-        for part in asm.parts:
-            by_mat.setdefault(part.material, []).append((part.positions, part.normals, part.indices))
+        by_mat = _group_meshes_by_material(asm)
         for mat_name, geom_list in by_mat.items():
             pos, nrm, idx = merge_geometry(geom_list)
             nrm = normalize_vectors(nrm)
@@ -347,7 +351,7 @@ def write_package_metadata(
         f"# {model.display_name}: original hardware visual asset\n\n"
         f"{model.description}\n\n"
         "This package is an original procedural visual/device asset built by "
-        "`OpenSDL/tools/device-models/build_device_models.py` with no third-party CAD, "
+        "`tools/device-models/build_device_models.py` with no third-party CAD, "
         "meshes, or manufacturer proprietary assets. Dimensions are representative "
         "metre-scale engineering proportions intended for topology visualization and "
         "OpenSDL device binding.\n\n"

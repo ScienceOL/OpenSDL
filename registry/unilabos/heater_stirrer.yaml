@@ -5,7 +5,7 @@ baud_rate: 9600
 model:
   namespace: opensdl
   name: heated-stirrer
-  version: "1.0.0"
+  version: "1.0.2"
   format: usd
 
 action_value_mappings:
