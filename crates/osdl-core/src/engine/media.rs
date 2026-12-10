@@ -7,6 +7,7 @@ use crate::media::{
     v4l2::{V4l2Capture, V4l2StreamKind},
     Location, MediaSourceConfig, Protocol,
 };
+use crate::model_asset::{default_model_for_device, DeviceModelAsset};
 use crate::protocol::Device;
 use crate::transport::onvif::{transport_id_for as onvif_transport_id, OnvifTransport};
 use std::collections::{HashMap, HashSet};
@@ -111,13 +112,11 @@ impl OsdlEngine {
             .unwrap_or_else(|| std::env::temp_dir().join("osdl-snapshots"));
         for src in &cfg.media_sources {
             let (endpoints, v4l2, channels) = match src {
-                MediaSourceConfig::OnvifCamera(_) if proc.is_some() => {
-                    (
-                        src.endpoints(&gateway.advertise_host, &gateway.ports),
-                        None,
-                        HashMap::new(),
-                    )
-                }
+                MediaSourceConfig::OnvifCamera(_) if proc.is_some() => (
+                    src.endpoints(&gateway.advertise_host, &gateway.ports),
+                    None,
+                    HashMap::new(),
+                ),
                 MediaSourceConfig::OnvifCamera(_) => continue,
                 MediaSourceConfig::V4l2Camera(camera) => {
                     let Some(executable) = ffmpeg else {
@@ -187,11 +186,7 @@ impl OsdlEngine {
                             )),
                         );
                     }
-                    (
-                        Vec::new(),
-                        Some(main_capture),
-                        channels,
-                    )
+                    (Vec::new(), Some(main_capture), channels)
                 }
             };
             let source = MediaSourceState {
@@ -225,6 +220,7 @@ impl OsdlEngine {
                     CaptureInput::V4l2(camera.clone()),
                     channel_inputs,
                     &snapshot_root,
+                    src.model().cloned(),
                 )
                 .await;
             }
@@ -281,6 +277,7 @@ impl OsdlEngine {
                 .clone()
                 .unwrap_or_else(|| format!("ONVIF camera {}", camera.id)),
             crate::adapter::onvif::OnvifAdapter::combined_actions(),
+            camera.model.clone(),
         ))
         .await;
     }
@@ -292,6 +289,7 @@ impl OsdlEngine {
         input: CaptureInput,
         channels: HashMap<String, CaptureInput>,
         root: &Path,
+        model: Option<DeviceModelAsset>,
     ) {
         let transport_id = snapshot::transport_id_for(id);
         let transport = Arc::new(SnapshotTransport {
@@ -314,6 +312,7 @@ impl OsdlEngine {
                 snapshot::PLATFORM,
                 description.into(),
                 vec![snapshot::action()],
+                model,
             ))
             .await
         {
@@ -329,7 +328,10 @@ fn camera_device(
     adapter: &str,
     description: String,
     actions: Vec<crate::protocol::ActionSchema>,
+    model: Option<DeviceModelAsset>,
 ) -> Device {
+    let resolved_model =
+        model.or_else(|| default_model_for_device(device_type, Some("camera"), &description));
     Device {
         id: id.into(),
         transport_id,
@@ -341,6 +343,7 @@ fn camera_device(
         properties_timestamp_ms: now_millis(),
         actions,
         role: Some("camera".into()),
+        model: resolved_model,
     }
 }
 
@@ -394,6 +397,7 @@ mod tests {
                 },
                 HashMap::new(),
                 &snapshot_root,
+                None,
             )
         };
         let properties = Some(HashMap::from([
@@ -418,6 +422,10 @@ mod tests {
         assert_eq!(camera.device_type, "v4l2.depth_camera");
         assert_eq!(camera.description, "Orbbec Gemini 335");
         assert_eq!(camera.role.as_deref(), Some("camera"));
+        assert_eq!(
+            camera.model.as_ref().map(|model| model.name.as_str()),
+            Some("orbbec-gemini-335")
+        );
         assert!(camera.online);
         assert_eq!(camera.properties["depth_available"], true);
         assert_eq!(camera.properties["color_available"], true);
@@ -458,6 +466,10 @@ mod tests {
         let offline = handle.get_device(id).await.unwrap();
         assert!(!offline.online);
         assert!(offline.properties.is_empty());
+        assert_eq!(
+            offline.model.as_ref().map(|model| model.name.as_str()),
+            Some("orbbec-gemini-335")
+        );
         assert_eq!(offline.actions[0].name, "snapshot");
     }
 
@@ -487,6 +499,7 @@ mod tests {
                 },
                 HashMap::new(),
                 &engine.handle().snapshot_root().unwrap(),
+                None,
             )
             .await;
         let handle = engine.handle();
@@ -552,11 +565,9 @@ mod tests {
                 "gemini-335",
                 "Orbbec Gemini 335",
                 depth_input.clone(),
-                HashMap::from([
-                    ("depth".into(), depth_input),
-                    ("ir".into(), ir_input),
-                ]),
+                HashMap::from([("depth".into(), depth_input), ("ir".into(), ir_input)]),
                 &handle.snapshot_root().unwrap(),
+                None,
             )
             .await;
         let result = handle

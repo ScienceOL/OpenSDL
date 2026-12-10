@@ -50,6 +50,9 @@ pub struct Device {
     /// unknown values as no-op. Surfaced to the Agent via `list_devices`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
+    /// Optional OpenSDL-Hub 3D model descriptor for this device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<crate::model_asset::DeviceModelAsset>,
 }
 
 /// Schema describing one executable action on a device.

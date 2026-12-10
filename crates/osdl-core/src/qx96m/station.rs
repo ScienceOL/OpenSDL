@@ -13,6 +13,7 @@ use tokio::time::{self, MissedTickBehavior};
 
 use crate::adapter::{DeviceMatch, ProtocolAdapter};
 use crate::config::Qx96mConfig;
+use crate::model_asset::{default_model_for_device, DeviceModelAsset};
 use crate::protocol::{ActionSchema, CommandResult, CommandStatus, Device, DeviceCommand};
 use crate::transport::Transport;
 use crate::EngineHandle;
@@ -109,6 +110,7 @@ impl ProtocolAdapter for Adapter {
 struct Station {
     id: String,
     transport_id: String,
+    model: Option<DeviceModelAsset>,
     reader: Mutex<Reader>,
     online: AtomicBool,
     engine: Weak<EngineHandle>,
@@ -126,6 +128,7 @@ impl Station {
         Ok(Self {
             id: config.id.clone(),
             transport_id: format!("{ADAPTER}:{}", config.id),
+            model: config.model.clone(),
             reader: Mutex::new(Reader {
                 client: Client::new(config.endpoint, load_key(&config.key_file)?),
                 stopped: false,
@@ -137,17 +140,23 @@ impl Station {
     }
 
     fn device(&self) -> Device {
+        let description = "JLM QX96M instrument";
+        let model = self
+            .model
+            .clone()
+            .or_else(|| default_model_for_device(DEVICE_TYPE, None, description));
         Device {
             id: self.id.clone(),
             transport_id: self.transport_id.clone(),
             device_type: DEVICE_TYPE.into(),
             adapter: ADAPTER.into(),
-            description: "JLM QX96M instrument".into(),
+            description: description.into(),
             online: false,
             properties: HashMap::new(),
             properties_timestamp_ms: 0,
             actions: Action::ALL.into_iter().map(Action::schema).collect(),
             role: None,
+            model,
         }
     }
 

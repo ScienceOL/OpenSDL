@@ -22,6 +22,7 @@ fn event() -> OsdlEvent {
         properties_timestamp_ms: 0,
         actions: vec![],
         role: None,
+        model: None,
     })
 }
 

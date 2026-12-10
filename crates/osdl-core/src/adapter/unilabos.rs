@@ -1,7 +1,9 @@
 use crate::adapter::{DeviceMatch, ProtocolAdapter};
 use crate::driver::registry::DriverRegistry;
 use crate::driver::Driver;
+use crate::model_asset::DeviceModelAsset;
 use crate::protocol::*;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Adapter for the UniLabOS device description standard.
@@ -20,11 +22,35 @@ pub struct UniLabOsAdapter {
     driver_registry: DriverRegistry,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UnilabosDeviceSchema {
+    pub device_type: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<DeviceModelAsset>,
+    #[serde(default)]
+    pub action_value_mappings: Vec<UnilabosActionMapping>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UnilabosActionMapping {
+    #[serde(default)]
+    pub action_name: Option<String>,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub goal_schema: serde_json::Value,
+}
+
 #[derive(Debug, Clone)]
 struct RegistryEntry {
     device_type: String,
     description: String,
     actions: Vec<ActionSchema>,
+    model: Option<DeviceModelAsset>,
 }
 
 impl UniLabOsAdapter {
@@ -109,6 +135,7 @@ impl ProtocolAdapter for UniLabOsAdapter {
             device_type: entry.device_type.clone(),
             description: entry.description.clone(),
             actions: entry.actions.clone(),
+            model: entry.model.clone(),
         })
     }
 
@@ -149,46 +176,46 @@ fn collect_device_nodes(yaml: &serde_yaml::Value) -> Vec<serde_yaml::Value> {
 /// description, actions). Driver-specific config (address, slave_id, etc.)
 /// is handled by each driver's `create_from_yaml` factory.
 fn parse_registry_entry(yaml: &serde_yaml::Value) -> Option<(RegistryEntry, Option<String>)> {
-    let device_type = yaml.get("device_type")?.as_str()?.to_string();
-    let description = yaml
-        .get("description")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let driver_name = yaml
-        .get("driver")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-
-    let mut actions = Vec::new();
-    if let Some(mappings) = yaml
-        .get("action_value_mappings")
-        .and_then(|v| v.as_sequence())
-    {
-        for mapping in mappings {
-            if let Some(name) = mapping.get("action_name").and_then(|v| v.as_str()) {
-                let desc = mapping
-                    .get("description")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let params = mapping
-                    .get("goal_schema")
-                    .map(|v| serde_json::to_value(v).unwrap_or_default())
-                    .unwrap_or_default();
-                actions.push(ActionSchema {
-                    name: name.to_string(),
-                    description: desc,
-                    params,
-                });
-            }
+    let schema: UnilabosDeviceSchema = match serde_yaml::from_value(yaml.clone()) {
+        Ok(schema) => schema,
+        Err(error) => {
+            log::warn!("  Failed to parse UniLabOS device schema: {error}");
+            return None;
         }
-    }
+    };
+
+    let model = match schema.model {
+        Some(model) => match model.validate() {
+            Ok(()) => Some(model),
+            Err(error) => {
+                log::warn!(
+                    "  Ignoring invalid model on device '{}': {error}",
+                    schema.device_type
+                );
+                None
+            }
+        },
+        None => None,
+    };
+
+    let actions = schema
+        .action_value_mappings
+        .into_iter()
+        .filter_map(|mapping| {
+            let name = mapping.action_name?;
+            Some(ActionSchema {
+                name,
+                description: mapping.description,
+                params: mapping.goal_schema,
+            })
+        })
+        .collect();
 
     let entry = RegistryEntry {
-        device_type,
-        description,
+        device_type: schema.device_type,
+        description: schema.description,
         actions,
+        model,
     };
-    Some((entry, driver_name))
+    Some((entry, schema.driver))
 }

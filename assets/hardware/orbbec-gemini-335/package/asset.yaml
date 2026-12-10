@@ -1,0 +1,51 @@
+{
+  "apiVersion": "assets.opensdl.org/v1alpha1",
+  "kind": "VirtualAsset",
+  "metadata": {
+    "name": "orbbec-gemini-335",
+    "displayName": "Orbbec Gemini 335 Depth Camera",
+    "version": "1.0.0",
+    "description": "Original OpenSDL physical hardware visual asset representing an Orbbec Gemini 335 stereo RGB-D depth camera with a rounded brushed-silver aluminum bar chassis, glossy obsidian front glass faceplate, symmetrical stereo IR optics, central RGB camera lens, active IR projector window, and compact desk tripod mount.",
+    "tags": [
+      "original",
+      "depth-camera",
+      "rgbd",
+      "orbbec-gemini-335"
+    ],
+    "license": {
+      "spdx": "CC-BY-NC-4.0",
+      "file": "LICENSE"
+    }
+  },
+  "spec": {
+    "type": "sensor",
+    "source": {
+      "format": "openusd",
+      "root": "source/model.usda"
+    },
+    "preview": {
+      "model": "preview.glb",
+      "thumbnail": "thumbnail.png"
+    },
+    "capabilities": [
+      "visual",
+      "opensdl-device"
+    ],
+    "bindings": {
+      "deviceTypes": [
+        "v4l2.depth_camera"
+      ]
+    },
+    "compatibility": {
+      "runtimes": [
+        {
+          "name": "opensdl",
+          "versions": [
+            ">=0.5.0"
+          ],
+          "status": "expected"
+        }
+      ]
+    }
+  }
+}

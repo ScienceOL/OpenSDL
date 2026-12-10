@@ -7,6 +7,7 @@
 //! string (impossible by construction), so we treat it as infallible.
 
 use osdl_core::media::{MediaEndpoint as CoreMediaEndpoint, Protocol as CoreProtocol};
+use osdl_core::model_asset::{apply_model_properties, default_model_for_device};
 use osdl_core::protocol::{
     ActionSchema as CoreActionSchema, CommandResult as CoreCommandResult,
     CommandStatus as CoreCommandStatus, Device as CoreDevice, DeviceStatus as CoreDeviceStatus,
@@ -41,7 +42,21 @@ pub fn action_to_pb(a: &CoreActionSchema) -> pb::ActionSchema {
 }
 
 pub fn device_to_pb(d: &CoreDevice) -> pb::Device {
-    let properties = hashmap_to_struct(&d.properties);
+    let properties = if d.properties.contains_key("model_asset") {
+        hashmap_to_struct(&d.properties)
+    } else if let Some(model) = d.model.as_ref().filter(|model| model.is_valid()) {
+        let mut merged = d.properties.clone();
+        apply_model_properties(&mut merged, model);
+        hashmap_to_struct(&merged)
+    } else if let Some(model) =
+        default_model_for_device(&d.device_type, d.role.as_deref(), &d.description)
+    {
+        let mut merged = d.properties.clone();
+        apply_model_properties(&mut merged, &model);
+        hashmap_to_struct(&merged)
+    } else {
+        hashmap_to_struct(&d.properties)
+    };
     pb::Device {
         id: d.id.clone(),
         transport_id: d.transport_id.clone(),
@@ -337,10 +352,92 @@ mod tests {
             properties_timestamp_ms: 1792317784673,
             actions: vec![],
             role: None,
+            model: None,
         };
         let wire = device_to_pb(&device);
         assert_eq!(wire.properties_timestamp_ms, device.properties_timestamp_ms);
         assert_eq!(struct_to_json(&wire.properties.unwrap())["rpm"], 600);
+    }
+
+    #[test]
+    fn device_to_pb_projects_explicit_and_default_model_assets_without_clobbering() {
+        let manifest = format!("sha256:{}", "a".repeat(64));
+        let preview = format!("sha256:{}", "b".repeat(64));
+        let explicit_device = CoreDevice {
+            id: "elite-1".into(),
+            transport_id: "elite:elite-1".into(),
+            device_type: "elite.es66".into(),
+            adapter: "elite".into(),
+            description: "Elite ES66 robot arm".into(),
+            online: false,
+            properties: HashMap::new(),
+            properties_timestamp_ms: 0,
+            actions: vec![],
+            role: None,
+            model: Some(osdl_core::DeviceModelAsset {
+                namespace: "custom".into(),
+                name: "my-arm".into(),
+                version: "2.0.0".into(),
+                format: osdl_core::ModelFormat::Glb,
+                registry: Some("hub.liyanlabs.com".into()),
+                manifest_digest: Some(manifest.clone()),
+                preview_digest: Some(preview.clone()),
+            }),
+        };
+        let explicit_props = struct_to_json(&device_to_pb(&explicit_device).properties.unwrap());
+        assert_eq!(
+            explicit_props["model_asset"],
+            serde_json::json!({
+                "namespace": "custom",
+                "name": "my-arm",
+                "version": "2.0.0",
+                "format": "glb",
+            })
+        );
+        assert_eq!(explicit_props["model_registry"], "hub.liyanlabs.com");
+        assert_eq!(explicit_props["model_manifest_digest"], manifest);
+        assert_eq!(explicit_props["model_preview_digest"], preview);
+        assert!(explicit_props.get("simulation_asset").is_none());
+
+        let fallback_device = CoreDevice {
+            id: "sc9300-1".into(),
+            transport_id: "sc9300:sc9300-1".into(),
+            device_type: "prcxi.sc9300".into(),
+            adapter: "sc9300".into(),
+            description: "PRCXI SC9300 workstation".into(),
+            online: false,
+            properties: HashMap::new(),
+            properties_timestamp_ms: 0,
+            actions: vec![],
+            role: None,
+            model: None,
+        };
+        let fallback_props = struct_to_json(&device_to_pb(&fallback_device).properties.unwrap());
+        assert_eq!(
+            fallback_props["model_asset"],
+            serde_json::json!({
+                "namespace": "opensdl",
+                "name": "prcxi-sc9300-workstation",
+                "version": "1.0.0",
+                "format": "usd",
+            })
+        );
+
+        let unknown_device = CoreDevice {
+            id: "mystery".into(),
+            transport_id: "probe:mystery".into(),
+            device_type: "vendor.unknown".into(),
+            adapter: "read_only".into(),
+            description: "Unknown sensor".into(),
+            online: false,
+            properties: HashMap::new(),
+            properties_timestamp_ms: 0,
+            actions: vec![],
+            role: None,
+            model: None,
+        };
+        let unknown_props = struct_to_json(&device_to_pb(&unknown_device).properties.unwrap());
+        assert!(unknown_props.get("model_asset").is_none());
     }
 
     #[test]

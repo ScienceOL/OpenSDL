@@ -1,0 +1,52 @@
+{
+  "apiVersion": "assets.opensdl.org/v1alpha1",
+  "kind": "VirtualAsset",
+  "metadata": {
+    "name": "elite-es66-robot",
+    "displayName": "Elite ES66 6-Axis Collaborative Robot",
+    "version": "1.0.0",
+    "description": "Original OpenSDL physical hardware visual asset representing an Elite ES66 six-axis collaborative robot arm with anodized pedestal base, pearl-white rotary joints with cobalt-blue end caps, brushed aluminum links, wrist LED collar, and a two-finger parallel gripper.",
+    "tags": [
+      "original",
+      "robot",
+      "cobot",
+      "elite-es66"
+    ],
+    "license": {
+      "spdx": "CC-BY-NC-4.0",
+      "file": "LICENSE"
+    }
+  },
+  "spec": {
+    "type": "robot",
+    "source": {
+      "format": "openusd",
+      "root": "source/model.usda"
+    },
+    "preview": {
+      "model": "preview.glb",
+      "thumbnail": "thumbnail.png"
+    },
+    "capabilities": [
+      "visual",
+      "opensdl-device"
+    ],
+    "bindings": {
+      "deviceTypes": [
+        "elite.es66",
+        "robot_arm"
+      ]
+    },
+    "compatibility": {
+      "runtimes": [
+        {
+          "name": "opensdl",
+          "versions": [
+            ">=0.5.0"
+          ],
+          "status": "expected"
+        }
+      ]
+    }
+  }
+}

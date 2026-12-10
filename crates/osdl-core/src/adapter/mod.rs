@@ -2,6 +2,7 @@ pub mod onvif;
 pub mod simulation;
 pub mod unilabos;
 
+use crate::model_asset::DeviceModelAsset;
 use crate::protocol::*;
 
 /// Adapts a device driver ecosystem's registry format and serial protocol.
@@ -38,4 +39,5 @@ pub struct DeviceMatch {
     pub device_type: String,
     pub description: String,
     pub actions: Vec<ActionSchema>,
+    pub model: Option<DeviceModelAsset>,
 }

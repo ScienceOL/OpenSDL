@@ -7,6 +7,7 @@ pub mod engine;
 pub mod event;
 pub mod mdns;
 pub mod media;
+pub mod model_asset;
 pub mod mqtt;
 pub mod orchestrator;
 pub mod path_expand;
@@ -22,6 +23,7 @@ pub use config::{OsdlConfig, SimulationAssetRef, SimulationConfig, SimulationDev
 pub use engine::{EngineHandle, OsdlEngine, OsdlStatus};
 pub use event::OsdlEvent;
 pub use mdns::MdnsAdvertiser;
+pub use model_asset::{DeviceModelAsset, ModelFormat};
 pub use orchestrator::Orchestrator;
 pub use protocol::{
     CommandResult, CommandStatus, Device, DeviceCommand, DeviceStatus, Node, NodeRegistration,

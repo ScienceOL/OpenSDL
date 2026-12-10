@@ -5,6 +5,7 @@ use crate::config::OsdlConfig;
 use crate::event::OsdlEvent;
 use crate::media::v4l2::V4l2Capture;
 use crate::media::MediaEndpoint;
+use crate::model_asset::default_model_for_device;
 use crate::mqtt::MqttBridge;
 use crate::protocol::*;
 use crate::store::EventStore;
@@ -845,6 +846,9 @@ impl OsdlEngine {
             .insert(node_id.to_string(), node);
 
         if let Some((platform, device_match)) = matched {
+            let model = device_match.model.or_else(|| {
+                default_model_for_device(&device_match.device_type, None, &device_match.description)
+            });
             let device = Device {
                 id: device_id.clone(),
                 transport_id: node_id.to_string(),
@@ -856,6 +860,7 @@ impl OsdlEngine {
                 properties_timestamp_ms: now_millis(),
                 actions: device_match.actions,
                 role: None,
+                model,
             };
 
             log::info!(
@@ -1157,6 +1162,9 @@ impl OsdlEngine {
         }
 
         if let Some((platform, device_match)) = matched {
+            let model = device_match.model.or_else(|| {
+                default_model_for_device(&device_match.device_type, None, &device_match.description)
+            });
             let device = Device {
                 id: device_id.clone(),
                 transport_id: transport_id.clone(),
@@ -1168,6 +1176,7 @@ impl OsdlEngine {
                 properties_timestamp_ms: now_millis(),
                 actions: device_match.actions,
                 role: None,
+                model,
             };
             log::info!(
                 "ESP-NOW device matched: hardware_id={} -> {} ({}) MAC {}",
@@ -1241,6 +1250,28 @@ impl OsdlEngine {
                 .clone()
                 .unwrap_or(device_match.description);
 
+            let explicit_model = entry
+                .model
+                .as_ref()
+                .and_then(|model| match model.validate() {
+                    Ok(()) => Some(model.clone()),
+                    Err(error) => {
+                        log::warn!(
+                            "bus device {} has invalid model config ({}) — ignoring",
+                            device_id,
+                            error,
+                        );
+                        None
+                    }
+                });
+            let model = explicit_model.or(device_match.model).or_else(|| {
+                default_model_for_device(
+                    &device_match.device_type,
+                    entry.role.as_deref(),
+                    &description,
+                )
+            });
+
             let device = Device {
                 id: device_id.clone(),
                 transport_id: transport_id.to_string(),
@@ -1252,6 +1283,7 @@ impl OsdlEngine {
                 properties_timestamp_ms: now_millis(),
                 actions: device_match.actions,
                 role: entry.role.clone(),
+                model,
             };
             log::info!(
                 "  bus device registered: {} ({}){}",

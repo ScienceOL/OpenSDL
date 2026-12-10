@@ -1,0 +1,52 @@
+{
+  "apiVersion": "assets.opensdl.org/v1alpha1",
+  "kind": "VirtualAsset",
+  "metadata": {
+    "name": "onvif-ptz-camera",
+    "displayName": "ONVIF PTZ Network Camera",
+    "version": "1.0.0",
+    "description": "Original OpenSDL physical hardware visual asset representing a motorized ONVIF IP pan-tilt-zoom turret camera with matte-white mounting base collar, dual-arm articulated pan-tilt yoke, spherical white turret housing, charcoal front faceplate, glossy obsidian optical lens barrel, and cyan IR emitter ring.",
+    "tags": [
+      "original",
+      "camera",
+      "ptz",
+      "onvif"
+    ],
+    "license": {
+      "spdx": "CC-BY-NC-4.0",
+      "file": "LICENSE"
+    }
+  },
+  "spec": {
+    "type": "sensor",
+    "source": {
+      "format": "openusd",
+      "root": "source/model.usda"
+    },
+    "preview": {
+      "model": "preview.glb",
+      "thumbnail": "thumbnail.png"
+    },
+    "capabilities": [
+      "visual",
+      "opensdl-device"
+    ],
+    "bindings": {
+      "deviceTypes": [
+        "onvif_camera_ptz",
+        "onvif_ptz"
+      ]
+    },
+    "compatibility": {
+      "runtimes": [
+        {
+          "name": "opensdl",
+          "versions": [
+            ">=0.5.0"
+          ],
+          "status": "expected"
+        }
+      ]
+    }
+  }
+}

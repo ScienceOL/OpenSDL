@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::is_valid_media_path_name;
+use crate::model_asset::DeviceModelAsset;
 
 mod capture;
 pub use capture::V4l2Capture;
@@ -37,6 +38,8 @@ pub struct V4l2CameraConfig {
     pub width: u16,
     pub height: u16,
     pub frames_per_second: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<DeviceModelAsset>,
 }
 
 impl V4l2CameraConfig {
@@ -71,6 +74,9 @@ impl V4l2CameraConfig {
                 "V4L2 source {} requires positive even dimensions and 1 to 60 fps",
                 self.id
             ));
+        }
+        if let Some(model) = &self.model {
+            model.validate()?;
         }
         Ok(())
     }

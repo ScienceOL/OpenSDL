@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::{
     media::{snapshot, v4l2::DepthCamera, MediaSourceConfig},
+    model_asset::{default_model_for_device, DeviceModelAsset},
     protocol::{Device, DeviceStatus},
     OsdlEvent,
 };
@@ -73,15 +74,26 @@ impl EngineHandle {
                         ));
                     }
                     match registration {
-                        Registration::Device => *current = device,
+                        Registration::Device => {
+                            if device.model.is_none() {
+                                device.model = current.model.take();
+                            }
+                            *current = device;
+                        }
                         // The probe owns identity, presence, and properties.
                         Registration::ColorCapture => {
                             current.adapter = device.adapter;
                             current.actions = device.actions;
+                            if current.model.is_none() {
+                                current.model = device.model;
+                            }
                         }
                         Registration::DepthProbe => {
                             device.adapter = std::mem::take(&mut current.adapter);
                             device.actions = std::mem::take(&mut current.actions);
+                            if device.model.is_none() {
+                                device.model = current.model.take();
+                            }
                             *current = device;
                         }
                     }
@@ -105,7 +117,7 @@ impl EngineHandle {
         description: &str,
         role: Option<&str>,
     ) -> Result<ProbeObserver, String> {
-        self.register_probe(id, device_type, description, role, false)
+        self.register_probe(id, device_type, description, role, false, None)
             .await
     }
 
@@ -117,14 +129,29 @@ impl EngineHandle {
         probe: &DepthCamera,
     ) -> Result<ProbeObserver, String> {
         // Pair identical configured paths even while the device link is absent.
-        let paired = self.config.media_sources.iter().any(|source| match source {
-            MediaSourceConfig::V4l2Camera(camera) if camera.id == id => {
-                probe.matches_camera(camera)
-            }
-            _ => false,
-        });
-        self.register_probe(id, device_type, description, Some("camera"), paired)
-            .await
+        let matched_camera = self
+            .config
+            .media_sources
+            .iter()
+            .find_map(|source| match source {
+                MediaSourceConfig::V4l2Camera(camera)
+                    if camera.id == id && probe.matches_camera(camera) =>
+                {
+                    Some(camera)
+                }
+                _ => None,
+            });
+        let paired = matched_camera.is_some();
+        let explicit_model = matched_camera.and_then(|camera| camera.model.clone());
+        self.register_probe(
+            id,
+            device_type,
+            description,
+            Some("camera"),
+            paired,
+            explicit_model,
+        )
+        .await
     }
 
     async fn register_probe(
@@ -134,12 +161,15 @@ impl EngineHandle {
         description: &str,
         role: Option<&str>,
         paired: bool,
+        explicit_model: Option<DeviceModelAsset>,
     ) -> Result<ProbeObserver, String> {
         let (owner, registration) = if paired {
             (snapshot::transport_id_for(id), Registration::DepthProbe)
         } else {
             (format!("probe:{id}"), Registration::Device)
         };
+        let model =
+            explicit_model.or_else(|| default_model_for_device(device_type, role, description));
         self.publish_registration(
             Device {
                 id: id.into(),
@@ -152,6 +182,7 @@ impl EngineHandle {
                 properties_timestamp_ms: 0,
                 actions: Vec::new(),
                 role: role.map(str::to_owned),
+                model,
             },
             registration,
         )

@@ -20,6 +20,7 @@ use tokio::{sync::Mutex, task::JoinSet, time};
 
 use crate::{
     adapter::{DeviceMatch, ProtocolAdapter},
+    model_asset::{default_model_for_device, DeviceModelAsset},
     protocol::{observed_command_data, ActionSchema, Device},
     transport::Transport,
     CommandResult, CommandStatus, DeviceCommand, EngineHandle,
@@ -94,6 +95,7 @@ struct Robot {
     host: Ipv4Addr,
     motion_task: Option<String>,
     joint_jog: bool,
+    model: Option<DeviceModelAsset>,
     motion_active: Mutex<()>,
     stopped: Mutex<bool>,
     connected: AtomicBool,
@@ -114,17 +116,25 @@ impl Robot {
             }
         }
 
+        let device_type = "elite.es66";
+        let description = "Elite ES66 robot arm";
+        let model = self
+            .model
+            .clone()
+            .or_else(|| default_model_for_device(device_type, None, description));
+
         Device {
             id: self.id.clone(),
             transport_id: self.transport_id.clone(),
-            device_type: "elite.es66".into(),
+            device_type: device_type.into(),
             adapter: ADAPTER.into(),
-            description: "Elite ES66 robot arm".into(),
+            description: description.into(),
             online: false,
             properties: HashMap::new(),
             properties_timestamp_ms: 0,
             actions,
             role: None,
+            model,
         }
     }
 
@@ -300,12 +310,16 @@ impl Runtime {
             if config.joint_jog && config.motion_task.is_none() {
                 return Err("Elite ES66 joint_jog requires an operator-started motion_task".into());
             }
+            if let Some(model) = &config.model {
+                model.validate()?;
+            }
             robots.push(Arc::new(Robot {
                 id: config.id.clone(),
                 transport_id: format!("{ADAPTER}:{}", config.id),
                 host: config.host,
                 motion_task: config.motion_task.clone(),
                 joint_jog: config.joint_jog,
+                model: config.model.clone(),
                 motion_active: Mutex::default(),
                 stopped: Mutex::default(),
                 connected: AtomicBool::new(false),

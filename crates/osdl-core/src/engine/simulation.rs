@@ -43,6 +43,41 @@ fn simulation_device(
             params: serde_json::json!({"type":"object","properties":{}}),
         });
     }
+    let model = device_config
+        .asset_ref
+        .as_ref()
+        .and_then(|asset_ref| {
+            let version = asset_ref.version.as_deref()?;
+            let candidate = crate::model_asset::DeviceModelAsset {
+                namespace: asset_ref.namespace.clone(),
+                name: asset_ref.name.clone(),
+                version: version.to_owned(),
+                format: crate::model_asset::ModelFormat::Usd,
+                registry: device_config
+                    .properties
+                    .get("model_registry")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned),
+                manifest_digest: device_config
+                    .properties
+                    .get("model_manifest_digest")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned),
+                preview_digest: device_config
+                    .properties
+                    .get("model_preview_digest")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned),
+            };
+            candidate.is_valid().then_some(candidate)
+        })
+        .or_else(|| {
+            crate::model_asset::default_model_for_device(
+                &device_config.device_type,
+                device_config.role.as_deref(),
+                &description,
+            )
+        });
     Device {
         id: device_id,
         transport_id,
@@ -54,6 +89,7 @@ fn simulation_device(
         properties_timestamp_ms: now_millis(),
         actions,
         role: device_config.role.clone(),
+        model,
     }
 }
 

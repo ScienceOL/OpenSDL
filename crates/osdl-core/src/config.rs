@@ -1,4 +1,5 @@
 use crate::media::{mediamtx::MediaGatewayConfig, MediaSourceConfig};
+use crate::model_asset::DeviceModelAsset;
 use crate::protocol::ActionSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -78,6 +79,8 @@ pub struct Qx96mConfig {
     pub endpoint: SocketAddrV4,
     /// Path to the exact eight-byte instrument credential, accessible to the service user.
     pub key_file: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<DeviceModelAsset>,
 }
 
 impl Qx96mConfig {
@@ -101,6 +104,9 @@ impl Qx96mConfig {
         if self.key_file.as_os_str().is_empty() {
             return Err("QX96M key_file is required".into());
         }
+        if let Some(model) = &self.model {
+            model.validate()?;
+        }
         Ok(())
     }
 }
@@ -111,6 +117,8 @@ impl Qx96mConfig {
 pub struct Sc9300Config {
     pub id: String,
     pub port: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<DeviceModelAsset>,
 }
 
 /// A controller on the owner's instrument network or a local simulator.
@@ -125,6 +133,8 @@ pub struct EliteRobotConfig {
     /// Operator declaration that this task/controller supports joint moves.
     #[serde(default)]
     pub joint_jog: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<DeviceModelAsset>,
 }
 
 /// Configuration for a local simulation world.
@@ -473,6 +483,8 @@ pub struct BusDeviceConfig {
     /// "drain valve; 800 pulses = open".
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<DeviceModelAsset>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

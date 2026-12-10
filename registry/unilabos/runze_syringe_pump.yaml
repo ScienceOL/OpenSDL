@@ -7,6 +7,11 @@ devices:
     max_volume: 25.0
     total_steps: 6000
     total_steps_vel: 6000
+    model:
+      namespace: opensdl
+      name: syringe-pump
+      version: "1.0.0"
+      format: usd
 
     action_value_mappings:
       - action_name: initialize
@@ -89,6 +94,11 @@ devices:
     max_volume: 25.0
     total_steps: 6000
     total_steps_vel: 6000
+    model:
+      namespace: opensdl
+      name: syringe-pump
+      version: "1.0.0"
+      format: usd
 
     action_value_mappings:
       - action_name: initialize

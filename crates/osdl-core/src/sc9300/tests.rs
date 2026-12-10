@@ -331,6 +331,7 @@ async fn station_with_link(link: DuplexStream) -> (Arc<EngineHandle>, Arc<Statio
     let config = Sc9300Config {
         id: "test-station".into(),
         port: String::new(),
+        model: None,
     };
     let engine = OsdlEngine::new(
         OsdlConfig {

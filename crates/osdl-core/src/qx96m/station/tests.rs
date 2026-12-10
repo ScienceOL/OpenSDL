@@ -76,6 +76,7 @@ async fn station_uses_one_session_for_observation_and_typed_reads() {
     let station = Arc::new(Station {
         id: "jlm-qpcr".into(),
         transport_id: "qx96m:jlm-qpcr".into(),
+        model: None,
         reader: Mutex::new(Reader {
             client: Client::new(endpoint, *KEY),
             last_failure: None,

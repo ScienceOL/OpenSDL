@@ -1,4 +1,7 @@
+use std::collections::HashMap;
+
 use osdl_core::media::{is_valid_media_path_name, onvif_camera::SNAPSHOT_SUBDIR};
+use osdl_core::model_asset::{apply_model_properties, default_model_for_device};
 use osdl_proto::v1 as pb;
 use prost_types::{value::Kind, Struct};
 use tonic::Status;
@@ -24,6 +27,24 @@ pub(super) fn qualify(worker: &Id, id: &mut String) {
 
 pub(super) fn device(worker: &Id, device: &mut pb::Device) {
     properties(worker, &device.id, &mut device.properties);
+    let has_asset = device.properties.as_ref().is_some_and(|props| {
+        props.fields.contains_key("model_asset") || props.fields.contains_key("simulation_asset")
+    });
+    if !has_asset {
+        if let Some(model) = default_model_for_device(
+            &device.device_type,
+            device.role.as_deref(),
+            &device.description,
+        ) {
+            let mut extra = HashMap::new();
+            apply_model_properties(&mut extra, &model);
+            let extra_struct = osdl_server::convert::hashmap_to_struct(&extra);
+            let props = device.properties.get_or_insert_with(Struct::default);
+            for (key, value) in extra_struct.fields {
+                props.fields.entry(key).or_insert(value);
+            }
+        }
+    }
     qualify(worker, &mut device.id);
     // This is a worker-local address, not an identifier used by the gateway.
     device.transport_id.clear();
@@ -228,5 +249,81 @@ mod tests {
         assert!(snapshot_path("Cam_131-A/1234.jpg").is_ok());
         assert!(snapshot_relative("cam131", "/foo/snapshots/cam53/1234.jpg").is_none());
         assert!(snapshot_relative("cam131", "/foo/other/cam131/1234.jpg").is_none());
+    }
+
+    #[test]
+    fn gateway_backfills_default_model_asset_for_legacy_workers_without_overwriting() {
+        let worker = "lab-ctl".parse().unwrap();
+        let mut legacy = pb::Device {
+            id: "sc9300".into(),
+            device_type: "prcxi.sc9300".into(),
+            description: "PRCXI SC9300 workstation".into(),
+            properties: None,
+            ..Default::default()
+        };
+        super::device(&worker, &mut legacy);
+        assert_eq!(legacy.id, "lab-ctl:sc9300");
+        assert_eq!(
+            struct_to_json(legacy.properties.as_ref().unwrap())["model_asset"],
+            json!({
+                "namespace": "opensdl",
+                "name": "prcxi-sc9300-workstation",
+                "version": "1.0.0",
+                "format": "usd",
+            })
+        );
+
+        let mut explicit = pb::Device {
+            id: "arm".into(),
+            device_type: "elite.es66".into(),
+            properties: Some(json_to_struct(&json!({
+                "model_asset": {
+                    "namespace": "custom",
+                    "name": "arm-override",
+                    "version": "2.1.0",
+                    "format": "glb",
+                }
+            }))),
+            ..Default::default()
+        };
+        super::device(&worker, &mut explicit);
+        assert_eq!(
+            struct_to_json(explicit.properties.as_ref().unwrap())["model_asset"],
+            json!({
+                "namespace": "custom",
+                "name": "arm-override",
+                "version": "2.1.0",
+                "format": "glb",
+            })
+        );
+
+        let mut simulated = pb::Device {
+            id: "sim-arm".into(),
+            device_type: "elite.es66".into(),
+            properties: Some(json_to_struct(&json!({
+                "simulation_asset": {
+                    "namespace": "lab",
+                    "name": "custom-sim-arm",
+                    "version": "1.0.0",
+                }
+            }))),
+            ..Default::default()
+        };
+        super::device(&worker, &mut simulated);
+        let simulated_props = struct_to_json(simulated.properties.as_ref().unwrap());
+        assert!(simulated_props.get("model_asset").is_none());
+        assert_eq!(
+            simulated_props["simulation_asset"]["name"],
+            "custom-sim-arm"
+        );
+
+        let mut unknown = pb::Device {
+            id: "sensor".into(),
+            device_type: "vendor.unknown".into(),
+            properties: None,
+            ..Default::default()
+        };
+        super::device(&worker, &mut unknown);
+        assert!(unknown.properties.is_none());
     }
 }

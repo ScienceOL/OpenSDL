@@ -46,6 +46,13 @@ impl MediaSourceConfig {
         }
     }
 
+    pub fn model(&self) -> Option<&crate::model_asset::DeviceModelAsset> {
+        match self {
+            Self::OnvifCamera(camera) => camera.model.as_ref(),
+            Self::V4l2Camera(camera) => camera.model.as_ref(),
+        }
+    }
+
     /// Validate cross-field invariants. Currently this just delegates per
     /// source kind; it exists at this level so the engine can call it on
     /// every source up-front.

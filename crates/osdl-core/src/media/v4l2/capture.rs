@@ -65,11 +65,26 @@ impl V4l2Capture {
         let size = format!("{}x{}", config.width, config.height);
         let fps = config.frames_per_second.to_string();
         let mut command = Command::new(&self.executable);
-        command.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-f", "v4l2"]);
+        command.args([
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "v4l2",
+        ]);
         match self.stream_kind {
             V4l2StreamKind::ColorMjpeg => {
                 command
-                    .args(["-input_format", "mjpeg", "-video_size", &size, "-framerate", &fps, "-i"])
+                    .args([
+                        "-input_format",
+                        "mjpeg",
+                        "-video_size",
+                        &size,
+                        "-framerate",
+                        &fps,
+                        "-i",
+                    ])
                     .arg(&config.device)
                     .args([
                         "-map",
@@ -332,6 +347,7 @@ mod tests {
             width: 640,
             height: 480,
             frames_per_second: 15,
+            model: None,
         };
         let camera = V4l2Capture::new(PathBuf::new(), config);
         let start = || {

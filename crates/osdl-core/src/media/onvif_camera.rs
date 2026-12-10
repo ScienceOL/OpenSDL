@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::MediaPath;
+use crate::model_asset::DeviceModelAsset;
 
 /// Subdirectory under `OsdlConfig.data_dir` where snapshot JPEGs land.
 /// Kept as a const so the engine and any future snapshot-serving HTTP
@@ -63,6 +64,9 @@ pub struct OnvifCameraConfig {
     /// (the historical behavior).
     #[serde(default)]
     pub control: Option<OnvifControlConfig>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<DeviceModelAsset>,
 }
 
 /// Auth + endpoint info needed to reach a camera's ONVIF control service.
@@ -175,6 +179,9 @@ impl OnvifCameraConfig {
                 self.id,
             ));
         }
+        if let Some(model) = &self.model {
+            model.validate()?;
+        }
         Ok(())
     }
 
@@ -257,6 +264,7 @@ mod tests {
             rtsp_transport_tcp: true,
             remote_rtmp: None,
             control: None,
+            model: None,
         }
     }
 

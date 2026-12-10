@@ -8,6 +8,11 @@ devices:
     axis: X
     steps_per_rev: 16384
     lead_mm: 80.0
+    model:
+      namespace: opensdl
+      name: xyz-linear-stage
+      version: "1.0.0"
+      format: usd
 
     action_value_mappings:
       - action_name: get_status
@@ -67,6 +72,11 @@ devices:
     axis: Y
     steps_per_rev: 16384
     lead_mm: 80.0
+    model:
+      namespace: opensdl
+      name: xyz-linear-stage
+      version: "1.0.0"
+      format: usd
 
     action_value_mappings:
       - action_name: get_status
@@ -113,6 +123,11 @@ devices:
     axis: Z
     steps_per_rev: 16384
     lead_mm: 5.0
+    model:
+      namespace: opensdl
+      name: xyz-linear-stage
+      version: "1.0.0"
+      format: usd
 
     action_value_mappings:
       - action_name: get_status
@@ -157,6 +172,11 @@ devices:
     baud_rate: 115200
     address: 4
     comm_type: "/"
+    model:
+      namespace: opensdl
+      name: pipette
+      version: "1.0.0"
+      format: usd
 
     action_value_mappings:
       - action_name: initialize

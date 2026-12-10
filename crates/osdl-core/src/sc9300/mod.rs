@@ -13,6 +13,7 @@ use tokio::time::{self, MissedTickBehavior};
 use crate::adapter::{DeviceMatch, ProtocolAdapter};
 use crate::config::Sc9300Config;
 use crate::engine::now_millis;
+use crate::model_asset::{default_model_for_device, DeviceModelAsset};
 use crate::protocol::{observed_command_data, CommandResult, CommandStatus, Device, DeviceCommand};
 use crate::transport::Transport;
 use crate::EngineHandle;
@@ -174,6 +175,7 @@ struct Station {
     id: String,
     transport_id: String,
     port: String,
+    model: Option<DeviceModelAsset>,
     state: Mutex<State>,
     connected: AtomicBool,
     engine: Weak<EngineHandle>,
@@ -185,6 +187,7 @@ impl Station {
             id: config.id.clone(),
             transport_id: format!("{ADAPTER}:{}", config.id),
             port,
+            model: config.model.clone(),
             state: Mutex::new(State::default()),
             connected: AtomicBool::new(false),
             engine: Arc::downgrade(engine),
@@ -192,17 +195,23 @@ impl Station {
     }
 
     fn device(&self) -> Device {
+        let description = "PRCXI SC9300 workstation";
+        let model = self
+            .model
+            .clone()
+            .or_else(|| default_model_for_device(DEVICE_TYPE, None, description));
         Device {
             id: self.id.clone(),
             transport_id: self.transport_id.clone(),
             device_type: DEVICE_TYPE.into(),
             adapter: ADAPTER.into(),
-            description: "PRCXI SC9300 workstation".into(),
+            description: description.into(),
             online: false,
             properties: HashMap::new(),
             properties_timestamp_ms: 0,
             actions: actions::schemas(),
             role: None,
+            model,
         }
     }
 
@@ -440,6 +449,9 @@ impl Runtime {
             }
             if engine.get_device(&config.id).await.is_some() {
                 return Err("SC9300 workstation ID is already registered".into());
+            }
+            if let Some(model) = &config.model {
+                model.validate()?;
             }
             stations.push(Arc::new(Station::new(config, port, &engine)));
         }

@@ -2,6 +2,11 @@ device_type: heater_stirrer_dalong
 description: DaLong Heating Magnetic Stirrer (RS-485)
 protocol: custom
 baud_rate: 9600
+model:
+  namespace: opensdl
+  name: heated-stirrer
+  version: "1.0.0"
+  format: usd
 
 action_value_mappings:
   - action_name: set_temperature

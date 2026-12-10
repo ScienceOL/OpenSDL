@@ -369,6 +369,7 @@ fn test_event_store_query_filters() {
         properties_timestamp_ms: 1730000000123,
         actions: vec![],
         role: None,
+        model: None,
     };
     store.log_event(&OsdlEvent::DeviceOnline(device));
     store.log_event(&OsdlEvent::DeviceOffline {
@@ -740,4 +741,98 @@ fn test_shared_bus_decode_isolation() {
     assert!(adapter
         .decode_response("stepper_motor.chinwe.emm5", &emm_frame)
         .is_none());
+}
+
+#[test]
+fn test_unilabos_registry_declares_standard_model_assets() {
+    use osdl_core::model_asset::ModelFormat;
+
+    let mut adapter = UniLabOsAdapter::new(DriverRegistry::with_builtins());
+    adapter.load_registry("../../registry/unilabos").unwrap();
+
+    let expected = [
+        ("stepper_motor.laiyu_xyz.X", Some("xyz-linear-stage")),
+        ("stepper_motor.laiyu_xyz.Y", Some("xyz-linear-stage")),
+        ("stepper_motor.laiyu_xyz.Z", Some("xyz-linear-stage")),
+        ("pipette.sopa.YYQ", Some("pipette")),
+        ("syringe_pump.chinwe.pump1", Some("syringe-pump")),
+        ("syringe_pump.chinwe.pump2", Some("syringe-pump")),
+        ("syringe_pump.chinwe.pump3", Some("syringe-pump")),
+        ("stepper_motor.chinwe.emm4", Some("heated-stirrer")),
+        ("stepper_motor.chinwe.emm5", Some("xyz-linear-stage")),
+        (
+            "syringe_pump_with_valve.runze.SY03B-T06",
+            Some("syringe-pump"),
+        ),
+        (
+            "syringe_pump_with_valve.runze.SY03B-T08",
+            Some("syringe-pump"),
+        ),
+        ("heater_stirrer_dalong", Some("heated-stirrer")),
+        ("sensor.chinwe.xkc", None),
+    ];
+
+    for (device_type, expected_name) in expected {
+        let matched = adapter
+            .match_hardware(device_type)
+            .unwrap_or_else(|| panic!("expected registry match for {device_type}"));
+        assert_eq!(
+            matched.model.as_ref().map(|model| model.name.as_str()),
+            expected_name,
+            "device_type={device_type}"
+        );
+        if let Some(model) = matched.model {
+            assert_eq!(model.namespace, "opensdl");
+            assert_eq!(model.version, "1.0.0");
+            assert_eq!(model.format, ModelFormat::Usd);
+            assert!(model.is_valid());
+        }
+    }
+}
+
+#[tokio::test]
+async fn test_device_observations_preserve_model_asset_across_updates_and_offline() {
+    use osdl_core::OsdlEngine;
+    use std::collections::HashMap;
+
+    let engine = OsdlEngine::new(Default::default(), vec![]);
+    let handle = engine.handle();
+    let observer = handle
+        .register_read_only_device(
+            "arm-probe",
+            "elite.es66",
+            "Elite ES66 robot arm",
+            Some("robot_arm"),
+        )
+        .await
+        .unwrap();
+
+    let initial = handle.get_device("arm-probe").await.unwrap();
+    assert_eq!(
+        initial.model.as_ref().map(|model| model.name.as_str()),
+        Some("elite-es66-robot")
+    );
+
+    observer
+        .observe(Some(HashMap::from([(
+            "state".into(),
+            serde_json::json!("idle"),
+        )])))
+        .await;
+    let online = handle.get_device("arm-probe").await.unwrap();
+    assert!(online.online);
+    assert_eq!(online.properties["state"], "idle");
+    assert_eq!(
+        online.model.as_ref().map(|model| model.name.as_str()),
+        Some("elite-es66-robot")
+    );
+
+    observer.observe(None).await;
+    let offline = handle.get_device("arm-probe").await.unwrap();
+    assert!(!offline.online);
+    assert!(offline.properties.is_empty());
+    assert_eq!(
+        offline.model.as_ref().map(|model| model.name.as_str()),
+        Some("elite-es66-robot")
+    );
 }

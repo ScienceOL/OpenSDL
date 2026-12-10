@@ -11,6 +11,11 @@ devices:
     total_steps: 6000
     total_steps_vel: 6000
     line_ending: "\\r"
+    model:
+      namespace: opensdl
+      name: syringe-pump
+      version: "1.0.0"
+      format: usd
 
     action_value_mappings:
       - action_name: initialize
@@ -72,6 +77,11 @@ devices:
     total_steps: 6000
     total_steps_vel: 6000
     line_ending: "\\r"
+    model:
+      namespace: opensdl
+      name: syringe-pump
+      version: "1.0.0"
+      format: usd
 
     action_value_mappings:
       - action_name: initialize
@@ -124,6 +134,11 @@ devices:
     total_steps: 6000
     total_steps_vel: 6000
     line_ending: "\\r"
+    model:
+      namespace: opensdl
+      name: syringe-pump
+      version: "1.0.0"
+      format: usd
 
     action_value_mappings:
       - action_name: initialize
@@ -174,6 +189,11 @@ devices:
     driver: emm
     protocol: binary
     device_id: 4
+    model:
+      namespace: opensdl
+      name: heated-stirrer
+      version: "1.0.0"
+      format: usd
 
     action_value_mappings:
       - action_name: enable
@@ -242,6 +262,11 @@ devices:
     driver: emm
     protocol: binary
     device_id: 5
+    model:
+      namespace: opensdl
+      name: xyz-linear-stage
+      version: "1.0.0"
+      format: usd
 
     action_value_mappings:
       - action_name: enable
