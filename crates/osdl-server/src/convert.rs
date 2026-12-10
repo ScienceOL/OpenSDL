@@ -42,7 +42,12 @@ pub fn action_to_pb(a: &CoreActionSchema) -> pb::ActionSchema {
 }
 
 pub fn device_to_pb(d: &CoreDevice) -> pb::Device {
-    let properties = if d.properties.contains_key("model_asset") {
+    let is_simulation = d.adapter == osdl_core::adapter::simulation::PLATFORM
+        || d.properties.get("simulation") == Some(&serde_json::Value::Bool(true));
+    let properties = if is_simulation
+        || d.properties.contains_key("model_asset")
+        || d.properties.contains_key("simulation_asset")
+    {
         hashmap_to_struct(&d.properties)
     } else if let Some(model) = d.model.as_ref().filter(|model| model.is_valid()) {
         let mut merged = d.properties.clone();
@@ -438,6 +443,55 @@ mod tests {
         };
         let unknown_props = struct_to_json(&device_to_pb(&unknown_device).properties.unwrap());
         assert!(unknown_props.get("model_asset").is_none());
+    }
+
+    #[test]
+    fn device_to_pb_preserves_simulation_asset_lifecycle_without_injecting_model_asset() {
+        let mut sim_device = CoreDevice {
+            id: "sim:lab:arm".into(),
+            transport_id: "sim:lab:arm".into(),
+            device_type: "elite.es66".into(),
+            adapter: osdl_core::adapter::simulation::PLATFORM.into(),
+            description: "Virtual Elite ES66".into(),
+            online: true,
+            properties: HashMap::from([
+                ("simulation".into(), serde_json::json!(true)),
+                (
+                    "simulation_asset".into(),
+                    serde_json::json!({
+                        "namespace": "scienceol",
+                        "name": "initial-arm",
+                        "version": "1.0.0",
+                    }),
+                ),
+            ]),
+            properties_timestamp_ms: 0,
+            actions: vec![],
+            role: Some("robot_arm".into()),
+            model: Some(osdl_core::DeviceModelAsset::opensdl_usd(
+                "elite-es66-robot",
+                "1.0.0",
+            )),
+        };
+        let initial_props = struct_to_json(&device_to_pb(&sim_device).properties.unwrap());
+        assert!(initial_props.get("model_asset").is_none());
+        assert_eq!(initial_props["simulation_asset"]["name"], "initial-arm");
+
+        sim_device.properties.insert(
+            "simulation_asset".into(),
+            serde_json::json!({
+                "namespace": "lab",
+                "name": "updated-arm",
+            }),
+        );
+        let updated_props = struct_to_json(&device_to_pb(&sim_device).properties.unwrap());
+        assert!(updated_props.get("model_asset").is_none());
+        assert_eq!(updated_props["simulation_asset"]["name"], "updated-arm");
+
+        sim_device.properties.remove("simulation_asset");
+        let cleared_props = struct_to_json(&device_to_pb(&sim_device).properties.unwrap());
+        assert!(cleared_props.get("model_asset").is_none());
+        assert!(cleared_props.get("simulation_asset").is_none());
     }
 
     #[test]

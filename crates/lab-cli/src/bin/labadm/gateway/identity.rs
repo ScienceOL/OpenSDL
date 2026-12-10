@@ -27,10 +27,17 @@ pub(super) fn qualify(worker: &Id, id: &mut String) {
 
 pub(super) fn device(worker: &Id, device: &mut pb::Device) {
     properties(worker, &device.id, &mut device.properties);
+    let is_simulation = device.adapter == osdl_core::adapter::simulation::PLATFORM
+        || device.properties.as_ref().is_some_and(|props| {
+            matches!(
+                props.fields.get("simulation").and_then(|v| v.kind.as_ref()),
+                Some(Kind::BoolValue(true))
+            )
+        });
     let has_asset = device.properties.as_ref().is_some_and(|props| {
         props.fields.contains_key("model_asset") || props.fields.contains_key("simulation_asset")
     });
-    if !has_asset {
+    if !is_simulation && !has_asset {
         if let Some(model) = default_model_for_device(
             &device.device_type,
             device.role.as_deref(),
@@ -316,6 +323,18 @@ mod tests {
             simulated_props["simulation_asset"]["name"],
             "custom-sim-arm"
         );
+
+        let mut cleared_sim = pb::Device {
+            id: "sim-cleared".into(),
+            device_type: "elite.es66".into(),
+            adapter: osdl_core::adapter::simulation::PLATFORM.into(),
+            properties: Some(json_to_struct(&json!({ "simulation": true }))),
+            ..Default::default()
+        };
+        super::device(&worker, &mut cleared_sim);
+        let cleared_props = struct_to_json(cleared_sim.properties.as_ref().unwrap());
+        assert!(cleared_props.get("model_asset").is_none());
+        assert!(cleared_props.get("simulation_asset").is_none());
 
         let mut unknown = pb::Device {
             id: "sensor".into(),

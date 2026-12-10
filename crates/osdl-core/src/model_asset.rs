@@ -187,19 +187,44 @@ pub fn apply_model_properties(props: &mut HashMap<String, Value>, model: &Device
 fn is_valid_asset_part(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
-        && value.trim() == value
-        && !value.contains(['/', '\\', '\0'])
-        && !value.contains("://")
-        && !value.contains("..")
         && value != "."
+        && !value.contains("..")
+        && !value.chars().any(|ch| {
+            ch.is_control() || ch.is_whitespace() || matches!(ch, '/' | '\\' | '?' | '#' | '%')
+        })
 }
 
 fn is_valid_registry(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 253
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b".-:".contains(&byte))
+    if value.is_empty() || value.len() > 253 {
+        return false;
+    }
+    let (host, port) = match value.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (value, None),
+    };
+    if host.is_empty()
+        || !host.split('.').all(|label| {
+            let bytes = label.as_bytes();
+            !bytes.is_empty()
+                && bytes[0].is_ascii_alphanumeric()
+                && bytes[bytes.len() - 1].is_ascii_alphanumeric()
+                && bytes
+                    .iter()
+                    .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+        })
+    {
+        return false;
+    }
+    match port {
+        None => true,
+        Some(raw_port) => {
+            let bytes = raw_port.as_bytes();
+            (1..=5).contains(&bytes.len())
+                && (b'1'..=b'9').contains(&bytes[0])
+                && bytes.iter().all(u8::is_ascii_digit)
+                && raw_port.parse::<u16>().is_ok_and(|port| port >= 1)
+        }
+    }
 }
 
 fn is_valid_sha256_digest(value: &str) -> bool {
@@ -366,15 +391,40 @@ mod tests {
             r"a\b",
             "http://x",
             "a\0b",
+            "a b",
+            "a\nb",
+            "a\x07b",
+            "a?x=1",
+            "a#frag",
+            "a%2f",
         ] {
             let mut bad = DeviceModelAsset::opensdl_usd("pipette", "1.0.0");
             bad.name = bad_part.into();
             assert!(!bad.is_valid(), "should reject name {bad_part:?}");
         }
 
-        let mut bad_registry = DeviceModelAsset::opensdl_usd("pipette", "1.0.0");
-        bad_registry.registry = Some("https://hub.liyanlabs.com".into());
-        assert!(!bad_registry.is_valid());
+        for bad_reg in [
+            "",
+            "https://hub.liyanlabs.com",
+            ":::",
+            "..",
+            "-bad-",
+            "hub.-bad.com",
+            "hub.bad-.com",
+            "hub.example:0",
+            "hub.example:0443",
+            "hub.example:65536",
+            "hub.example:99999",
+            "hub.example:",
+            "hub.example:443:80",
+        ] {
+            let mut bad_registry = DeviceModelAsset::opensdl_usd("pipette", "1.0.0");
+            bad_registry.registry = Some(bad_reg.into());
+            assert!(
+                !bad_registry.is_valid(),
+                "should reject registry {bad_reg:?}"
+            );
+        }
 
         let mut bad_digest = DeviceModelAsset::opensdl_usd("pipette", "1.0.0");
         bad_digest.manifest_digest = Some("sha256:short".into());
