@@ -1,10 +1,17 @@
 //! SOPA pneumatic pipette codec (ASCII text protocol over RS-485).
 //!
-//! Frame format:
-//!   TX: header('/' or '[') + address + command_body + 'E' + checksum(1 byte)
-//!   RX: header + address + data(variable) + 'E' + checksum(1 byte)
+//! Frame format (manual §9, confirmed frame-by-frame on hardware 2026-12-08):
+//!   TX: header('/' or '[') + address(ASCII) + command_body + 'E' + checksum(1 byte)
+//!   RX: '/' + address(ASCII) + **9 data bytes** + 'E' + checksum(1 byte)  = 13 bytes
 //!
 //! The checksum is the low byte of the sum of all preceding bytes.
+//! Trailing `E` is mandatory: a frame without it gets no reply at all.
+//! Extra `E` bytes before the tail are tolerated by the device (verified), so the
+//! slightly non-canonical `/4HEE` form this codec emits keeps working.
+//!
+//! Two kinds of reply data region:
+//!   - status:  `06 <code> <ASCII value>`   (0x06 prefix is constant, code is byte 1)
+//!   - data:    `<tag><value>`              (`l313`, `T0`, `j1.000`, `%350`, `V\x06I`, …)
 //!
 //! Shares the same RS-485 bus as XYZ stepper motors (Modbus RTU),
 //! but uses a different protocol (ASCII text vs binary Modbus).
@@ -40,6 +47,27 @@ fn build_command(config: &SopaConfig, cmd_body: &str) -> Vec<u8> {
     result
 }
 
+/// Format a µL argument the way the manual specifies: **up to 3 decimals**,
+/// trailing zeros trimmed (`200.0 → "200"`, `2.5 → "2.5"`, `100.125 → "100.125"`).
+///
+/// The old code did `volume as i64`, which silently turned `2.5 µL` into `P2`.
+/// The device accepts 3 decimals (verified 2026-12-08: `A100.125` was accepted
+/// and moved the plunger to the 100.125 µL position).
+fn format_ul(value: f64, action: &str) -> Result<String, String> {
+    if !value.is_finite() {
+        return Err(format!(
+            "{} requires a finite volume, got {}",
+            action, value
+        ));
+    }
+    if value < 0.0 {
+        return Err(format!("{} volume must be >= 0, got {}", action, value));
+    }
+    let text = format!("{:.3}", value);
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    Ok(text.to_string())
+}
+
 /// Encode a high-level command into SOPA protocol bytes.
 pub fn encode(config: &SopaConfig, cmd: &DeviceCommand) -> Result<Vec<u8>, String> {
     match cmd.action.as_str() {
@@ -53,7 +81,10 @@ pub fn encode(config: &SopaConfig, cmd: &DeviceCommand) -> Result<Vec<u8>, Strin
                 .get("volume")
                 .and_then(|v| v.as_f64())
                 .ok_or("aspirate requires 'volume' (float, uL)")?;
-            Ok(build_command(config, &format!("P{}", volume as i64)))
+            Ok(build_command(
+                config,
+                &format!("P{}", format_ul(volume, "aspirate")?),
+            ))
         }
 
         "dispense" => {
@@ -62,7 +93,10 @@ pub fn encode(config: &SopaConfig, cmd: &DeviceCommand) -> Result<Vec<u8>, Strin
                 .get("volume")
                 .and_then(|v| v.as_f64())
                 .ok_or("dispense requires 'volume' (float, uL)")?;
-            Ok(build_command(config, &format!("D{}", volume as i64)))
+            Ok(build_command(
+                config,
+                &format!("D{}", format_ul(volume, "dispense")?),
+            ))
         }
 
         "move_absolute" => {
@@ -71,7 +105,10 @@ pub fn encode(config: &SopaConfig, cmd: &DeviceCommand) -> Result<Vec<u8>, Strin
                 .get("position")
                 .and_then(|v| v.as_f64())
                 .ok_or("move_absolute requires 'position' (float, uL)")?;
-            Ok(build_command(config, &format!("A{}", position as i64)))
+            Ok(build_command(
+                config,
+                &format!("A{}", format_ul(position, "move_absolute")?),
+            ))
         }
 
         "query_status" => Ok(build_command(config, "Q")),
@@ -121,113 +158,155 @@ pub fn encode(config: &SopaConfig, cmd: &DeviceCommand) -> Result<Vec<u8>, Strin
 
 /// Decode a SOPA response into status properties.
 ///
-/// Returns `None` if the response is not addressed to this device
-/// or is unparseable.
+/// Returns `None` if no frame in `bytes` is addressed to this device, fails its
+/// checksum, or carries nothing we can name.
 ///
-/// Hardware returns binary address bytes (e.g., 0x04 for address 4),
-/// not ASCII digits. Multiple frames may be concatenated in a single
-/// TCP/serial chunk — we find the LAST frame matching our address
-/// since it typically carries the final answer (e.g., tip query result).
+/// Reply frames are **fixed size** (manual §9.1 / verified frame-by-frame on
+/// hardware 2026-12-08):
 ///
-/// Frame layout: `/ <addr_byte> <data...> E <checksum_byte>`
+/// ```text
+/// '/' + address(ASCII) + 9 data bytes + 'E' + checksum  = 13 bytes
+/// ```
+///
+/// The data region is either
+///   - a status frame: `06 <code> <ASCII value>` (0x06 prefix is constant), or
+///   - a data frame:   `<tag><value>`, e.g. `l313` (position), `T0` (no tip),
+///     `j1.000`, `%350`, `V\x06I` (firmware, binary).
+///
+/// Several frames are commonly batched into one serial chunk (the device sends
+/// "command started" `06 0A …` first, then either `06 00 …` or the data frame).
+/// We take the **last** matching frame, which is the one carrying the answer.
+///
+/// Note: the reply address is the raw address byte (0x04 for address 4); a few
+/// firmwares echo it as ASCII ('4'). Both are accepted.
 pub fn decode(config: &SopaConfig, bytes: &[u8]) -> Option<HashMap<String, serde_json::Value>> {
-    // Find all '/' positions — each starts a potential frame.
-    let slash_positions: Vec<usize> = bytes
-        .iter()
-        .enumerate()
-        .filter(|(_, &b)| b == b'/')
-        .map(|(i, _)| i)
-        .collect();
+    /// 1 addr + 1 header + 9 data + 1 tail + 1 checksum.
+    const FRAME_LEN: usize = 13;
+    const DATA_LEN: usize = 9;
+    const DATA_START: usize = 2;
+    const TAIL_INDEX: usize = DATA_START + DATA_LEN; // 11, must be 'E'
+    const CKS_INDEX: usize = FRAME_LEN - 1; // 12
 
-    if slash_positions.is_empty() {
-        return None;
-    }
+    let ascii_addr = config.address.wrapping_add(b'0');
 
-    // Collect frames addressed to us (match binary addr OR ASCII addr).
-    let binary_addr = config.address;
-    let ascii_addr = b'0' + config.address; // e.g., address 4 → '4' (0x34)
-
-    let mut matched_frames: Vec<&[u8]> = Vec::new();
-
-    for (idx, &start) in slash_positions.iter().enumerate() {
-        // Frame must have at least: '/' + addr + 1 data byte + 'E' + checksum = 5 bytes
-        if start + 4 >= bytes.len() {
+    let mut frames: Vec<&[u8]> = Vec::new();
+    let mut i = 0usize;
+    while i + FRAME_LEN <= bytes.len() {
+        if bytes[i] != b'/' {
+            i += 1;
             continue;
         }
+        let frame = &bytes[i..i + FRAME_LEN];
 
-        let addr_byte = bytes[start + 1];
-        if addr_byte != binary_addr && addr_byte != ascii_addr {
-            continue;
-        }
+        // Resynchronise byte-by-byte on anything that is not a complete, valid
+        // frame: a stray '/' in noise must not make us skip over the real frame
+        // that follows it.
+        let addr = frame[1];
+        let addressed = addr == config.address || addr == ascii_addr;
+        let tail_ok = frame[TAIL_INDEX] == b'E';
+        let checksum: u8 = frame[..CKS_INDEX]
+            .iter()
+            .fold(0u8, |acc, &b| acc.wrapping_add(b));
+        let checksum_ok = frame[CKS_INDEX] == checksum;
 
-        // Frame extends to the next '/' or end of buffer.
-        let end = if idx + 1 < slash_positions.len() {
-            slash_positions[idx + 1]
+        if addressed && tail_ok && checksum_ok {
+            frames.push(frame);
+            i += FRAME_LEN;
         } else {
-            bytes.len()
-        };
-
-        matched_frames.push(&bytes[start..end]);
+            i += 1;
+        }
     }
 
-    // Use the last matching frame (most recent/complete answer).
-    let frame = matched_frames.last()?;
-
-    // Data region: everything after '/' + addr_byte, i.e., frame[2..]
-    // The tail is 'E' + checksum (2 bytes), but 'E' may also appear in data.
-    // Find the LAST 'E' (0x45) in the frame — it's the tail marker.
-    let data_region = &frame[2..];
-
+    let frame = frames.last()?;
+    let data = &frame[DATA_START..DATA_START + DATA_LEN];
     let mut props = HashMap::new();
 
-    // Scan for tip status: 'T' followed by '1' or '0'
-    for window in data_region.windows(2) {
-        if window[0] == b'T' && window[1] == b'1' {
-            props.insert("tip_present".into(), serde_json::json!(true));
-            break;
-        } else if window[0] == b'T' && window[1] == b'0' {
-            props.insert("tip_present".into(), serde_json::json!(false));
-            break;
-        }
-    }
-
-    // Parse status/error code: first byte of data_region.
-    // Binary codes 0x00-0x0F map to error states, ASCII hex digits also accepted.
-    if !data_region.is_empty() {
-        let code_byte = data_region[0];
-        let code = if code_byte <= 0x0F {
-            // Binary status code
-            Some(code_byte as u32)
-        } else if code_byte.is_ascii_hexdigit() {
-            // ASCII hex digit (e.g., '0'=0x30 → 0)
-            (code_byte as char).to_digit(16)
-        } else {
-            None
-        };
-
-        if let Some(c) = code {
-            let status_str = match c {
-                0 => "no_error",
-                1 => "action_incomplete",
-                2 => "not_initialized",
-                3 => "overload",
-                4 => "invalid_command",
-                5 => "lld_fault",
-                6 => "not_initialized",
-                0xA => "plunger_overload",
-                0xD => "air_aspirate",
-                0xE => "needle_block",
-                _ => "unknown",
-            };
-            props.insert("status".into(), serde_json::json!(status_str));
+    if data[0] == 0x06 {
+        // Status frame. 0x06 is a constant prefix; the code is the next byte.
+        props.insert("status".into(), status_name(data[1]));
+    } else {
+        match data[0] {
+            // `Tx` — tip present (1) or absent (0).
+            b'T' => match data[1] {
+                b'1' => {
+                    props.insert("tip_present".into(), serde_json::json!(true));
+                }
+                b'0' => {
+                    props.insert("tip_present".into(), serde_json::json!(false));
+                }
+                _ => {}
+            },
+            // `l<n>` — plunger position in **increments** (manual §6.7 Q18),
+            // not µL. The µL conversion factor is model/calibration dependent
+            // (this unit measured ≈3.14 increments/µL on 2026-12-08), so we
+            // expose the raw count and let callers apply their own calibration.
+            b'l' => {
+                if let Some(rest) = ascii_number(&data[1..]) {
+                    props.insert("position_increments".into(), serde_json::json!(rest));
+                }
+            }
+            // `V<bytes>` — firmware, binary in practice (`V\x06I` → "0649"),
+            // even though the manual writes it as "Vxxxx" hex text.
+            b'V' => {
+                let payload: Vec<u8> = data[1..].iter().copied().take_while(|&b| b != 0).collect();
+                if !payload.is_empty() {
+                    let hex: String = payload.iter().map(|b| format!("{:02x}", b)).collect();
+                    props.insert("firmware".into(), serde_json::json!(hex));
+                }
+            }
+            _ => {}
         }
     }
 
     if props.is_empty() {
-        props.insert("status".into(), serde_json::json!("ok"));
+        // Unknown/unparsed frame: report nothing rather than inventing a status.
+        // (The old fallback inserted `status: "ok"`, which made every data frame
+        // — `l…`, `T0`, `V…` — look like "no error".)
+        return None;
     }
-
     Some(props)
+}
+
+/// Parse the leading ASCII signed integer of a zero-padded field.
+fn ascii_number(bytes: &[u8]) -> Option<i64> {
+    let end = bytes
+        .iter()
+        .position(|b| !(b.is_ascii_digit() || *b == b'-' || *b == b'+'))
+        .unwrap_or(bytes.len());
+    if end == 0 {
+        return None;
+    }
+    std::str::from_utf8(&bytes[..end]).ok()?.parse().ok()
+}
+
+/// Manual §5.10.2 / §7.2 status codes.
+fn status_name(code: u8) -> serde_json::Value {
+    let name = match code {
+        0x00 => "no_error",
+        0x01 => "previous_action_incomplete",
+        0x02 => "not_initialized",
+        0x03 => "overload",
+        0x04 => "invalid_command",
+        0x05 => "lld_fault",
+        0x06 => "reserved_06", // manual: 保留
+        0x07 => "timeout",
+        0x08 => "command_failed",
+        0x09 => "command_buffer_overflow",
+        0x0A => "command_started", // not an error
+        0x0B => "tip_lost",
+        0x0C => "not_registered",
+        0x0D => "air_aspirate",
+        0x0E => "needle_block",
+        0x0F => "reserved_0f",
+        0x10 => "foam",
+        0x11 => "volume_exceeds_tip",
+        0x12 => "pressure_out_of_range",
+        0x13 => "under_aspirate",
+        0x14 => "dry_dispense",
+        0x15 => "dispense_blocked",
+        _ => "unknown",
+    };
+    serde_json::json!(name)
 }
 
 // --------------- Driver trait impl ---------------
@@ -283,7 +362,7 @@ mod tests {
     use crate::protocol::DeviceCommand;
 
     fn default_config() -> SopaConfig {
-        SopaConfig::default()
+        SopaConfig::default() // address 4, header '/'
     }
 
     fn make_cmd(action: &str, params: serde_json::Value) -> DeviceCommand {
@@ -295,11 +374,25 @@ mod tests {
         }
     }
 
+    /// Reply frames captured from hardware (2026-12-08). All are exactly 13 bytes:
+    /// `/` addr 9 data bytes `E` checksum.
+    const F_STATUS_STARTED: &[u8] = &[0x2f, 0x04, 0x06, 0x0a, 0x30, 0, 0, 0, 0, 0, 0, 0x45, 0xb8];
+    const F_STATUS_NO_ERROR: &[u8] = &[0x2f, 0x04, 0x06, 0x00, 0x30, 0, 0, 0, 0, 0, 0, 0x45, 0xae];
+    const F_STATUS_INVALID: &[u8] = &[0x2f, 0x04, 0x06, 0x04, 0x30, 0, 0, 0, 0, 0, 0, 0x45, 0xb2];
+    const F_STATUS_NOT_INIT: &[u8] = &[0x2f, 0x04, 0x06, 0x02, 0x30, 0, 0, 0, 0, 0, 0, 0x45, 0xb0];
+    const F_TIP_ABSENT: &[u8] = &[0x2f, 0x04, 0x54, 0x30, 0, 0, 0, 0, 0, 0, 0, 0x45, 0xfc];
+    const F_TIP_PRESENT: &[u8] = &[0x2f, 0x04, 0x54, 0x31, 0, 0, 0, 0, 0, 0, 0, 0x45, 0xfd];
+    /// `Q18` reply `l1569` (plunger position in increments).
+    const F_POS_1569: &[u8] = &[
+        0x2f, 0x04, 0x6c, 0x31, 0x35, 0x36, 0x39, 0, 0, 0, 0, 0x45, 0xb9,
+    ];
+    /// `V` reply: tag 'V' + binary version bytes 0x06 0x49.
+    const F_FIRMWARE: &[u8] = &[0x2f, 0x04, 0x56, 0x06, 0x49, 0, 0, 0, 0, 0, 0, 0x45, 0x1d];
+
     #[test]
     fn test_build_command_checksum() {
         let config = default_config();
         let frame = build_command(&config, "HE");
-        // Frame should be: "/4HEE" + checksum
         let expected_prefix = b"/4HEE";
         assert_eq!(&frame[..5], expected_prefix);
         let checksum: u8 = expected_prefix
@@ -323,6 +416,33 @@ mod tests {
         let cmd = make_cmd("aspirate", serde_json::json!({"volume": 200.0}));
         let bytes = encode(&config, &cmd).unwrap();
         assert!(bytes.starts_with(b"/4P200E"));
+    }
+
+    /// 小数必须保留：设备支持 3 位小数（2026-12-08 实测 `A100.125` 被接受并照做）。
+    /// 旧实现 `volume as i64` 会把 2.5 µL 发成 `P2`。
+    #[test]
+    fn test_encode_preserves_sub_microlitre_volume() {
+        let config = default_config();
+
+        let cmd = make_cmd("aspirate", serde_json::json!({"volume": 2.5}));
+        assert!(encode(&config, &cmd).unwrap().starts_with(b"/4P2.5E"));
+
+        let cmd = make_cmd("dispense", serde_json::json!({"volume": 100.125}));
+        assert!(encode(&config, &cmd).unwrap().starts_with(b"/4D100.125E"));
+
+        let cmd = make_cmd("move_absolute", serde_json::json!({"position": 10.25}));
+        assert!(encode(&config, &cmd).unwrap().starts_with(b"/4A10.25E"));
+
+        // Whole numbers must not grow a ".000" suffix.
+        let cmd = make_cmd("aspirate", serde_json::json!({"volume": 200.0}));
+        assert_eq!(encode(&config, &cmd).unwrap(), b"/4P200E\x8a".to_vec());
+    }
+
+    #[test]
+    fn test_encode_rejects_negative_volume() {
+        let config = default_config();
+        let cmd = make_cmd("aspirate", serde_json::json!({"volume": -1.0}));
+        assert!(encode(&config, &cmd).is_err());
     }
 
     #[test]
@@ -357,83 +477,89 @@ mod tests {
     }
 
     #[test]
-    fn test_decode_tip_present_ascii() {
-        let config = default_config();
-        // ASCII address '4' = 0x34
-        let response = b"/40T1E\x42";
-        let props = decode(&config, response).unwrap();
+    fn test_decode_tip_present() {
+        let props = decode(&default_config(), F_TIP_PRESENT).unwrap();
         assert_eq!(props["tip_present"], true);
     }
 
     #[test]
-    fn test_decode_tip_absent_ascii() {
-        let config = default_config();
-        let response = b"/40T0E\x42";
-        let props = decode(&config, response).unwrap();
+    fn test_decode_tip_absent() {
+        let props = decode(&default_config(), F_TIP_ABSENT).unwrap();
         assert_eq!(props["tip_present"], false);
     }
 
     #[test]
-    fn test_decode_tip_present_binary_addr() {
-        let config = default_config(); // address = 4
-                                       // Binary address 0x04 instead of ASCII '4' (0x34)
-        let response = b"/\x04\x00T1\x00\x00\x00\x00\x00\x00\x00E\xFC";
-        let props = decode(&config, response).unwrap();
-        assert_eq!(props["tip_present"], true);
+    fn test_decode_position_increments() {
+        let props = decode(&default_config(), F_POS_1569).unwrap();
+        assert_eq!(props["position_increments"], 1569);
+        // `Q18` data frames are not status frames — they must not invent a status.
+        assert!(
+            !props.contains_key("status"),
+            "got {:?}",
+            props.get("status")
+        );
     }
 
     #[test]
-    fn test_decode_tip_absent_binary_addr() {
-        let config = default_config();
-        // Binary address 0x04, T0 = tip absent
-        let response = b"/\x04T0\x00\x00\x00\x00\x00\x00\x00E\xFC";
-        let props = decode(&config, response).unwrap();
-        assert_eq!(props["tip_present"], false);
+    fn test_decode_firmware_binary_payload() {
+        let props = decode(&default_config(), F_FIRMWARE).unwrap();
+        assert_eq!(props["firmware"], "0649");
     }
 
+    #[test]
+    fn test_decode_status_codes() {
+        for (frame, want) in [
+            (F_STATUS_NO_ERROR, "no_error"),
+            (F_STATUS_STARTED, "command_started"),
+            (F_STATUS_INVALID, "invalid_command"),
+            (F_STATUS_NOT_INIT, "not_initialized"),
+        ] {
+            let props = decode(&default_config(), frame).unwrap();
+            assert_eq!(props["status"], want);
+        }
+    }
+
+    /// The device sends `06 0A …` (command started) and then the answer in the
+    /// same serial chunk; the last frame is the one that matters.
     #[test]
     fn test_decode_concatenated_frames() {
-        let config = default_config();
-        // Real hardware response: two frames concatenated.
-        // Frame 1: /[0x04][0x06][0x0A]0[nulls]E[B8]
-        // Frame 2: /[0x04]T0[nulls]E[FC]
-        // We should pick frame 2 (last match) and decode T0.
-        let response: &[u8] = &[
-            0x2F, 0x04, 0x06, 0x0A, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x45, 0xB8, 0x2F,
-            0x04, 0x54, 0x30, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x45, 0xFC,
-        ];
-        let props = decode(&config, response).unwrap();
-        assert_eq!(props["tip_present"], false); // T0 from frame 2
+        let mut buf = Vec::new();
+        buf.extend_from_slice(F_STATUS_STARTED);
+        buf.extend_from_slice(F_TIP_ABSENT);
+        let props = decode(&default_config(), &buf).unwrap();
+        assert_eq!(props["tip_present"], false);
+        assert!(
+            !props.contains_key("status"),
+            "final data frame wins, not the 'started' status"
+        );
     }
 
     #[test]
     fn test_decode_wrong_address_returns_none() {
-        let config = default_config(); // address = 4
-        let response = b"/50T1E\x42"; // ASCII address 5
-        assert!(decode(&config, response).is_none());
+        // Same tip frame, but addressed to 5.
+        let frame = [0x2f, 0x05, 0x54, 0x30, 0, 0, 0, 0, 0, 0, 0, 0x45, 0xfd];
+        assert!(decode(&default_config(), &frame).is_none());
     }
 
     #[test]
-    fn test_decode_wrong_binary_address_returns_none() {
-        let config = default_config(); // address = 4
-        let response = b"/\x05\x00T1E\x42"; // binary address 5
-        assert!(decode(&config, response).is_none());
+    fn test_decode_rejects_bad_checksum() {
+        let mut frame = F_TIP_ABSENT.to_vec();
+        frame[12] = 0x00; // corrupt checksum
+        assert!(decode(&default_config(), &frame).is_none());
     }
 
     #[test]
-    fn test_decode_status_no_error() {
-        let config = default_config();
-        let response = b"/40dataE\x42";
-        let props = decode(&config, response).unwrap();
-        assert_eq!(props["status"], "no_error");
+    fn test_decode_rejects_truncated_frame() {
+        // A frame without its tail 'E' gets no reply from the device; if we see
+        // a short buffer we must not guess.
+        assert!(decode(&default_config(), &F_TIP_ABSENT[..8]).is_none());
+        assert!(decode(&default_config(), b"/40T1E\x42").is_none());
     }
 
     #[test]
-    fn test_decode_binary_status_code() {
-        let config = default_config();
-        // Binary address 0x04, binary status 0x06 = not_initialized
-        let response = b"/\x04\x06\x0A0\x00\x00\x00\x00\x00\x00E\xB8";
-        let props = decode(&config, response).unwrap();
-        assert_eq!(props["status"], "not_initialized");
+    fn test_decode_accepts_ascii_echoed_address() {
+        let frame = [0x2f, 0x34, 0x54, 0x31, 0, 0, 0, 0, 0, 0, 0, 0x45, 0x2d];
+        let props = decode(&default_config(), &frame).unwrap();
+        assert_eq!(props["tip_present"], true);
     }
 }
