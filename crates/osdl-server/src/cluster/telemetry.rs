@@ -1,7 +1,7 @@
 //! Host resource samples for authenticated worker inventory.
 
 use std::{
-    sync::Mutex,
+    sync::{Mutex, OnceLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -78,12 +78,59 @@ impl WorkerTelemetry {
 }
 
 fn current_os() -> Option<String> {
+    static CACHED_OS: OnceLock<Option<String>> = OnceLock::new();
+    CACHED_OS.get_or_init(detect_os).clone()
+}
+
+#[cfg(target_os = "linux")]
+fn detect_os() -> Option<String> {
+    let os = std::fs::read_to_string("/etc/os-release")
+        .or_else(|_| std::fs::read_to_string("/usr/lib/os-release"))
+        .map(|contents| parse_linux_os_release(&contents))
+        .unwrap_or("linux");
+    Some(os.into())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn detect_os() -> Option<String> {
     match std::env::consts::OS {
-        "linux" => Some("linux".into()),
         "windows" => Some("windows".into()),
         "macos" => Some("macos".into()),
         _ => None,
     }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn parse_linux_os_release(contents: &str) -> &'static str {
+    for raw_line in contents.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim() != "ID" {
+            continue;
+        }
+        let trimmed = value.trim();
+        let unquoted = trimmed
+            .strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+            .or_else(|| {
+                trimmed
+                    .strip_prefix('\'')
+                    .and_then(|rest| rest.strip_suffix('\''))
+            })
+            .unwrap_or(trimmed)
+            .trim();
+        return if unquoted.eq_ignore_ascii_case("ubuntu") {
+            "ubuntu"
+        } else {
+            "linux"
+        };
+    }
+    "linux"
 }
 
 #[cfg(target_os = "linux")]
@@ -215,5 +262,39 @@ mod tests {
         );
         assert_eq!(parse_memory("MemTotal: 2048 kB\nMemFree: 5 kB"), None);
         assert_eq!(parse_memory("MemTotal: 2 kB\nMemAvailable: 3 kB"), None);
+    }
+
+    #[test]
+    fn linux_os_release_detects_ubuntu_and_falls_back_to_linux() {
+        for contents in [
+            "ID=ubuntu\n",
+            "NAME=\"Ubuntu\"\nID=\"ubuntu\"\nVERSION_ID=\"24.04\"\n",
+            "  # comment\n\nID='UBUNTU'\n",
+            "ID = \" ubuntu \"\n",
+        ] {
+            assert_eq!(
+                parse_linux_os_release(contents),
+                "ubuntu",
+                "contents={contents:?}"
+            );
+        }
+
+        for contents in [
+            "ID=debian\n",
+            "ID=pop\nID_LIKE=ubuntu\n",
+            "ID_LIKE=ubuntu\n",
+            "# ID=ubuntu\n",
+            "ID=\"ubuntu'\n",
+            "ID=\"ubuntu\n",
+            "ID=\n",
+            "MALFORMED_LINE_WITHOUT_EQUALS\n",
+            "",
+        ] {
+            assert_eq!(
+                parse_linux_os_release(contents),
+                "linux",
+                "contents={contents:?}"
+            );
+        }
     }
 }
