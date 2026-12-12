@@ -301,7 +301,12 @@ mod tests {
             ),
             ("pipette.sopa.YYQ", None, "", Some(("pipette", "1.1.0"))),
             ("pipette.custom.v2", None, "", Some(("pipette", "1.1.0"))),
-            ("custom.device", Some("pipette"), "", Some(("pipette", "1.1.0"))),
+            (
+                "custom.device",
+                Some("pipette"),
+                "",
+                Some(("pipette", "1.1.0")),
+            ),
             (
                 "syringe_pump.chinwe.pump1",
                 None,
