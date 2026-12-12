@@ -4,7 +4,7 @@
   "metadata": {
     "name": "thermal-cycler",
     "displayName": "TC 8 Thermal Cycler",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "Original OpenSDL eight-well thermal block, tube strip, heated hinged lid and independent latch. Bounded demonstration 95/60/72 C schedule, sample lag, temperature-qualified holds, active final cooling and hot-cover interlocks. No DNA amplification, yield or assay protocol claim.",
     "tags": [
       "original",

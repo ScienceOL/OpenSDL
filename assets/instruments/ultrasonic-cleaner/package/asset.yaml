@@ -4,7 +4,7 @@
   "metadata": {
     "name": "ultrasonic-cleaner",
     "displayName": "UC 3.3 Ultrasonic Cleaner",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "Original OpenSDL generic design. Timed bath with 300 W heater and 30 W declared acoustic thermal input. No cavitation, cleaning efficacy, evaporation or temperature-uniformity prediction.",
     "tags": [
       "original",

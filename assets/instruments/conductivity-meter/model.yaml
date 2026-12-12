@@ -1,7 +1,7 @@
 {
   "id": "opensdl.ec2",
   "name": "EC 2 Conductivity Meter",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "dimensions_m": [
     0.36,
     0.28,

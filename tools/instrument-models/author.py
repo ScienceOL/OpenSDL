@@ -9,6 +9,11 @@ import struct
 import sys
 import bpy
 from geometry import studio
+from pbr_standard import (
+    finalize_gltf,
+    prepare_pbr_uvs_and_bake_ao,
+    without_image_textures_for_usd,
+)
 
 
 def dial(action, parameter, state, low, high, step):
@@ -80,6 +85,7 @@ def inject_graph(path, graph):
         if n.get("extras", {}).get("opensdlComponent") == "instrument"
     )
     node.setdefault("extras", {})["opensdlModel"] = graph
+    finalize_gltf(gltf)
     encoded = json.dumps(gltf, separators=(",", ":")).encode()
     encoded += b" " * (-len(encoded) % 4)
     binary = data[20 + length :]
@@ -139,6 +145,7 @@ def build(source, create_model, model_graph, runtime, slug, role, *, preview=Non
         raise RuntimeError(
             f'Authored bounds differ: actual={size}, declared={p["dimensions_m"]}'
         )
+    prepare_pbr_uvs_and_bake_ao(root, graph, p["dimensions_m"])
     bpy.ops.object.select_all(action="DESELECT")
     for obj in root.children_recursive + [root]:
         obj.select_set(True)
@@ -149,17 +156,23 @@ def build(source, create_model, model_graph, runtime, slug, role, *, preview=Non
         export_extras=True,
         export_yup=True,
         export_animations=False,
+        export_image_format="AUTO",
     )
     gltf = inject_graph(out / "preview.glb", graph)
-    bpy.ops.wm.usd_export(
-        filepath=str(out / "source/model.usda"),
-        selected_objects_only=True,
-        export_textures=False,
-        export_materials=True,
-    )
+    with without_image_textures_for_usd():
+        bpy.ops.wm.usd_export(
+            filepath=str(out / "source/model.usda"),
+            selected_objects_only=True,
+            export_textures=False,
+            export_materials=True,
+        )
     usd = out / "source/model.usda"
-    usd.write_text(usd.read_text().rstrip() + "\n")
-    (out / "source/model.graph.json").write_text(json.dumps(graph, indent=2) + "\n")
+    usd.write_text(
+        usd.read_text(encoding="utf-8").rstrip() + "\n", encoding="utf-8", newline="\n"
+    )
+    (out / "source/model.graph.json").write_text(
+        json.dumps(graph, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
     repo = source.parents[2]
     (out / "LICENSE").write_text(
         f"{p['name']} / {p['id']} / {p['version']}\n"
@@ -169,7 +182,9 @@ def build(source, create_model, model_graph, runtime, slug, role, *, preview=Non
         "License URL: https://creativecommons.org/licenses/by-nc/4.0/\n"
         + p.get("license_history", "")
         + "\n"
-        + (repo / "licenses/CC-BY-NC-4.0.txt").read_text()
+        + (repo / "licenses/CC-BY-NC-4.0.txt").read_text(encoding="utf-8"),
+        encoding="utf-8",
+        newline="\n",
     )
     actions, model, samples = runtime(p)
     world = {
@@ -225,7 +240,9 @@ def build(source, create_model, model_graph, runtime, slug, role, *, preview=Non
         },
     }
     for name, value in [("asset.yaml", manifest), ("source/world.yaml", world)]:
-        (out / name).write_text(json.dumps(value, indent=2) + "\n")
+        (out / name).write_text(
+            json.dumps(value, indent=2) + "\n", encoding="utf-8", newline="\n"
+        )
     metrics = {
         "preview_bytes": (out / "preview.glb").stat().st_size,
         "triangles": sum(
@@ -239,7 +256,9 @@ def build(source, create_model, model_graph, runtime, slug, role, *, preview=Non
     }
     if metrics["triangles"] > 40000 or metrics["preview_bytes"] > 4 * 1024 * 1024:
         raise RuntimeError(f"Geometry budget exceeded: {metrics}")
-    (out / "validation.json").write_text(json.dumps(metrics, indent=2) + "\n")
+    (out / "validation.json").write_text(
+        json.dumps(metrics, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
     inputs = [
         source / "model.yaml",
         source / "SOURCE.md",
@@ -263,11 +282,13 @@ def build(source, create_model, model_graph, runtime, slug, role, *, preview=Non
         "blender": bpy.app.version_string,
         "build_hash": bpy.app.build_hash.decode(),
         "inputs": {
-            str(f.relative_to(repo)): hashlib.sha256(f.read_bytes()).hexdigest()
+            f.relative_to(repo).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest()
             for f in inputs
         },
     }
-    (out / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
+    (out / "provenance.json").write_text(
+        json.dumps(provenance, indent=2) + "\n", encoding="utf-8", newline="\n"
+    )
     scene = studio()
     height = p["dimensions_m"][2]
     scene.camera.data.ortho_scale = max(p["dimensions_m"]) * 1.65

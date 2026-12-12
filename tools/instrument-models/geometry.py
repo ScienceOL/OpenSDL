@@ -4,9 +4,20 @@ import math
 
 import bpy
 from mathutils import Vector
+from pbr_standard import attach_finish, configure_cycles_device
 
 
-def material(name, color, metallic=0.0, roughness=0.35, transmission=0.0):
+def material(
+    name,
+    color,
+    metallic=0.0,
+    roughness=0.35,
+    transmission=0.0,
+    coat_weight=0.0,
+    coat_roughness=0.18,
+    ior=1.5,
+    finish=None,
+):
     value = bpy.data.materials.new(name)
     value.use_nodes = True
     shader = value.node_tree.nodes.get("Principled BSDF")
@@ -14,7 +25,12 @@ def material(name, color, metallic=0.0, roughness=0.35, transmission=0.0):
     shader.inputs["Metallic"].default_value = metallic
     shader.inputs["Roughness"].default_value = roughness
     shader.inputs["Transmission Weight"].default_value = transmission
-    shader.inputs["IOR"].default_value = 1.46
+    if coat_weight > 0.0:
+        shader.inputs["Coat Weight"].default_value = coat_weight
+        shader.inputs["Coat Roughness"].default_value = coat_roughness
+    shader.inputs["IOR"].default_value = ior
+    if finish is not None:
+        attach_finish(value, finish, roughness, metallic)
     return value
 
 
@@ -136,8 +152,9 @@ def vessel(parent, surface, fixture):
 
 def studio():
     scene = bpy.context.scene
-    scene.render.engine = "CYCLES"
+    configure_cycles_device(scene)
     scene.cycles.samples = 48
+    scene.cycles.use_denoising = True
     scene.render.resolution_x = 1000
     scene.render.resolution_y = 900
     scene.render.resolution_percentage = 100

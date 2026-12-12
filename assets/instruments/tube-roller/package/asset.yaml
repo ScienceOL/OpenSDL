@@ -4,7 +4,7 @@
   "metadata": {
     "name": "tube-roller",
     "displayName": "TR 60 Tube Roller",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "Original OpenSDL generic design. Five parallel rollers, 60 rpm maximum and 30 rpm/s slew. The tube rotates opposite the rollers with a 12:16 radius ratio. Motion is prescribed no-slip kinematics; contact, wobble and mixing efficiency are not solved.",
     "tags": [
       "original",

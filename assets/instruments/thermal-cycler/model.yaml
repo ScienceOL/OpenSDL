@@ -1,7 +1,7 @@
 {
   "id": "opensdl.tc8",
   "name": "TC 8 Thermal Cycler",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "dimensions_m": [
     0.26045,
     0.288,

@@ -122,7 +122,7 @@ pub fn default_model_for_device(
         ));
     }
     if device_type_lower == "jialeme.qpcr" {
-        return Some(DeviceModelAsset::opensdl_usd("thermal-cycler", "1.0.0"));
+        return Some(DeviceModelAsset::opensdl_usd("thermal-cycler", "1.1.0"));
     }
     if matches!(device_type_lower.as_str(), "onvif_camera_ptz" | "onvif_ptz") {
         return Some(DeviceModelAsset::opensdl_usd("onvif-ptz-camera", "1.0.0"));
@@ -143,16 +143,16 @@ pub fn default_model_for_device(
         || device_type_lower.starts_with("pipette.")
         || role_ref == Some("pipette")
     {
-        return Some(DeviceModelAsset::opensdl_usd("pipette", "1.0.2"));
+        return Some(DeviceModelAsset::opensdl_usd("pipette", "1.1.0"));
     }
     if device_type_lower.starts_with("syringe_pump.")
         || device_type_lower.starts_with("syringe_pump_with_valve.")
         || role_ref == Some("syringe_pump")
     {
-        return Some(DeviceModelAsset::opensdl_usd("syringe-pump", "1.0.2"));
+        return Some(DeviceModelAsset::opensdl_usd("syringe-pump", "1.1.0"));
     }
     if role_ref == Some("stirrer") || device_type_lower.contains("stir") {
-        return Some(DeviceModelAsset::opensdl_usd("heated-stirrer", "1.0.2"));
+        return Some(DeviceModelAsset::opensdl_usd("heated-stirrer", "1.1.0"));
     }
     if role_ref == Some("drain_valve") || device_type_lower == "stepper_motor.chinwe.emm5" {
         return Some(DeviceModelAsset::opensdl_usd("xyz-linear-stage", "1.0.0"));
@@ -261,7 +261,7 @@ mod tests {
                 "",
                 Some(("prcxi-sc9300-workstation", "1.0.0")),
             ),
-            ("jialeme.qpcr", None, "", Some(("thermal-cycler", "1.0.0"))),
+            ("jialeme.qpcr", None, "", Some(("thermal-cycler", "1.1.0"))),
             (
                 "onvif_camera_ptz",
                 Some("camera"),
@@ -299,38 +299,38 @@ mod tests {
                 "",
                 Some(("xyz-linear-stage", "1.0.0")),
             ),
-            ("pipette.sopa.YYQ", None, "", Some(("pipette", "1.0.2"))),
-            ("pipette.custom.v2", None, "", Some(("pipette", "1.0.2"))),
-            ("custom.device", Some("pipette"), "", Some(("pipette", "1.0.2"))),
+            ("pipette.sopa.YYQ", None, "", Some(("pipette", "1.1.0"))),
+            ("pipette.custom.v2", None, "", Some(("pipette", "1.1.0"))),
+            ("custom.device", Some("pipette"), "", Some(("pipette", "1.1.0"))),
             (
                 "syringe_pump.chinwe.pump1",
                 None,
                 "",
-                Some(("syringe-pump", "1.0.2")),
+                Some(("syringe-pump", "1.1.0")),
             ),
             (
                 "syringe_pump_with_valve.runze.SY03B-T06",
                 None,
                 "",
-                Some(("syringe-pump", "1.0.2")),
+                Some(("syringe-pump", "1.1.0")),
             ),
             (
                 "custom.pump",
                 Some("syringe_pump"),
                 "",
-                Some(("syringe-pump", "1.0.2")),
+                Some(("syringe-pump", "1.1.0")),
             ),
             (
                 "stepper_motor.chinwe.emm4",
                 Some("stirrer"),
                 "",
-                Some(("heated-stirrer", "1.0.2")),
+                Some(("heated-stirrer", "1.1.0")),
             ),
             (
                 "heater_stirrer_dalong",
                 None,
                 "",
-                Some(("heated-stirrer", "1.0.2")),
+                Some(("heated-stirrer", "1.1.0")),
             ),
             (
                 "stepper_motor.chinwe.emm5",

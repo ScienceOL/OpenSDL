@@ -1,7 +1,7 @@
 {
   "id": "opensdl.wb2",
   "name": "WB 2 Water Bath",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "dimensions_m": [
     0.3,
     0.283,

@@ -1,7 +1,7 @@
 {
   "id": "opensdl.oh1000",
   "name": "OH 1000 Overhead Stirrer",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "dimensions_m": [
     0.26,
     0.28,

@@ -1,7 +1,7 @@
 {
   "id": "opensdl.pp56",
   "name": "PP 56 Peristaltic Pump",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "dimensions_m": [
     0.44,
     0.26,

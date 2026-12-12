@@ -175,7 +175,7 @@ devices:
     model:
       namespace: opensdl
       name: pipette
-      version: "1.0.2"
+      version: "1.1.0"
       format: usd
 
     action_value_mappings:

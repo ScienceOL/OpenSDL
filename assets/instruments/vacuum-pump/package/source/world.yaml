@@ -60,7 +60,7 @@
       "asset_ref": {
         "namespace": "opensdl",
         "name": "vacuum-pump",
-        "version": "1.0.2"
+        "version": "1.1.0"
       },
       "model": {
         "kind": "vacuum_pump",

@@ -129,7 +129,7 @@ async fn rejected_composition_preserves_live_world_and_prepared_edits_apply_once
     let instrument = |id: &str, digest: &str| {
         json!({
             "id":id, "asset":format!("hub.liyanlabs.com/opensdl/analytical-balance@{digest}"),
-            "version":"1.1.2", "position":[0,0,0], "rotation":[0,0,0]
+            "version":"1.2.0", "position":[0,0,0], "rotation":[0,0,0]
         })
     };
     let first = instrument("balance", &digest);

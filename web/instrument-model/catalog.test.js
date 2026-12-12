@@ -5,6 +5,9 @@ import { createHash } from "node:crypto";
 import { Box3, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { bindInstrument } from "./index.js";
+import { installNodeGltfImageSupport } from "./nodeGltfSupport.js";
+
+installNodeGltfImageSupport();
 const folder = new URL("../../assets/instruments/", import.meta.url);
 async function load(slug) {
   const bytes = await readFile(new URL(`${slug}/package/preview.glb`, folder));
@@ -100,6 +103,19 @@ for (const slug of (await readdir(folder, { withFileTypes: true }))
       await readFile(new URL(`${slug}/package/LICENSE`, folder), "utf8"),
       /Attribution-NonCommercial 4.0/,
     );
+    let physicalMaterials = 0;
+    let bakedAoMaterials = 0;
+    scene.traverse((node) => {
+      if (!node.isMesh || !node.material) return;
+      if (node.material.isMeshPhysicalMaterial && node.material.clearcoat > 0) {
+        physicalMaterials += 1;
+      }
+      if (node.material.aoMap && node.material.aoMap.channel === 1) {
+        bakedAoMaterials += 1;
+      }
+    });
+    assert.ok(physicalMaterials > 0, `${slug}: expected native physical clearcoat material`);
+    assert.ok(bakedAoMaterials > 0, `${slug}: expected UV1 baked AO occlusionTexture`);
   });
 }
 test("dial uses confirmed values, clamps both directions, and rotor rendering expires after transport silence", async () => {

@@ -1,7 +1,7 @@
 {
   "id": "opensdl.db6",
   "name": "DB 6 Dry Block Heater",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "dimensions_m": [
     0.22045,
     0.2113,

@@ -98,7 +98,7 @@
       "asset_ref": {
         "namespace": "opensdl",
         "name": "vortex-mixer",
-        "version": "1.0.2"
+        "version": "1.1.0"
       },
       "model": {
         "kind": "vortex_mixer",

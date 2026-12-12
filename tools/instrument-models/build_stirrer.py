@@ -34,18 +34,72 @@ def create_model(p):
             "hot_lamp",
         )
     }
-    shell = material("Ivory enamel", (0.72, 0.76, 0.75), roughness=0.28)
-    trim = material("Graphite casing", (0.028, 0.040, 0.045), roughness=0.40)
-    steel = material("Brushed steel", (0.6, 0.66, 0.69), 0.85, 0.25)
-    ceramic = material("Ceramic plate", (0.91, 0.91, 0.87), roughness=0.25)
-    rubber = material("Vibration isolators", (0.018, 0.022, 0.024), roughness=0.8)
+    shell = material(
+        "Ivory enamel",
+        (0.80, 0.82, 0.81),
+        metallic=0.04,
+        roughness=0.34,
+        coat_weight=0.40,
+        coat_roughness=0.16,
+        ior=1.52,
+        finish="powder_coat",
+    )
+    trim = material(
+        "Graphite casing",
+        (0.032, 0.040, 0.046),
+        metallic=0.08,
+        roughness=0.44,
+        coat_weight=0.14,
+        coat_roughness=0.30,
+        ior=1.48,
+        finish="bead_blast",
+    )
+    steel = material(
+        "Brushed steel",
+        (0.70, 0.74, 0.77),
+        metallic=0.90,
+        roughness=0.25,
+        finish="brushed_steel",
+    )
+    ceramic = material(
+        "Ceramic plate",
+        (0.88, 0.88, 0.85),
+        roughness=0.22,
+        coat_weight=0.44,
+        coat_roughness=0.12,
+        ior=1.54,
+        finish="ceramic",
+    )
+    rubber = material(
+        "Vibration isolators",
+        (0.018, 0.022, 0.024),
+        roughness=0.84,
+        finish="elastomer",
+    )
     glass = material(
-        "Borosilicate vessel", (0.88, 0.96, 0.98), roughness=0.06, transmission=0.97
+        "Borosilicate vessel",
+        (0.88, 0.96, 0.98),
+        roughness=0.06,
+        transmission=0.97,
+        ior=1.46,
     )
     water = material(
-        "Water fixture", (0.42, 0.78, 0.86), roughness=0.12, transmission=0.8
+        "Water fixture",
+        (0.42, 0.78, 0.86),
+        roughness=0.10,
+        transmission=0.80,
+        ior=1.33,
     )
-    accent = material("Amber hot-surface indicator", (0.9, 0.22, 0.015), roughness=0.22)
+    accent = material(
+        "Amber hot-surface indicator",
+        (0.9, 0.22, 0.015),
+        metallic=0.04,
+        roughness=0.22,
+        coat_weight=0.50,
+        coat_roughness=0.10,
+        ior=1.52,
+        finish="powder_coat",
+    )
     body = parts["body"]
     box(body, "Lower shell", (0, 0, 0.047), (0.188, 0.292, 0.070), shell, 0.010)
     box(

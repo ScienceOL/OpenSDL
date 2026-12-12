@@ -1,7 +1,7 @@
 {
   "id": "opensdl.uv10",
   "name": "UV 10 Spectrophotometer",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "dimensions_m": [
     0.38,
     0.3313,

@@ -14,7 +14,7 @@ devices:
     model:
       namespace: opensdl
       name: syringe-pump
-      version: "1.0.2"
+      version: "1.1.0"
       format: usd
 
     action_value_mappings:
@@ -80,7 +80,7 @@ devices:
     model:
       namespace: opensdl
       name: syringe-pump
-      version: "1.0.2"
+      version: "1.1.0"
       format: usd
 
     action_value_mappings:
@@ -137,7 +137,7 @@ devices:
     model:
       namespace: opensdl
       name: syringe-pump
-      version: "1.0.2"
+      version: "1.1.0"
       format: usd
 
     action_value_mappings:
@@ -192,7 +192,7 @@ devices:
     model:
       namespace: opensdl
       name: heated-stirrer
-      version: "1.0.2"
+      version: "1.1.0"
       format: usd
 
     action_value_mappings:

@@ -194,7 +194,7 @@
       "asset_ref": {
         "namespace": "opensdl",
         "name": "rotary-evaporator",
-        "version": "1.0.0"
+        "version": "1.1.0"
       },
       "model": {
         "kind": "rotary_evaporator",

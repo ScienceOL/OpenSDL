@@ -7,6 +7,7 @@
 //! use only the standard GLB BIN chunk: external files and data URIs would make
 //! the independently distributed `preview.glb` incomplete.
 
+use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
 
@@ -26,9 +27,10 @@ const MAX_GLB_BYTES: usize = 256 * 1024 * 1024;
 /// Reads and validates a self-contained glTF 2.0 binary file.
 ///
 /// In addition to the container and JSON graph, this checks scene/node indices,
-/// mesh accessor references, buffer-view ranges, and accessor strides. It does
-/// not claim to be a replacement for the complete Khronos glTF validator: GPU
-/// material semantics and renderer-specific extensions remain renderer checks.
+/// mesh accessor references, buffer-view ranges, accessor strides, OpenSDL Hub
+/// PBR material parameters and extensions, and material-to-primitive UV
+/// (`TEXCOORD_<n>`) contracts. It does not claim to be a replacement for the
+/// complete Khronos glTF validator.
 pub(crate) fn validate(path: &Path) -> Result<()> {
     let file = std::fs::File::open(path).map_err(|source| AssetError::read(path, source))?;
     if file
@@ -56,13 +58,14 @@ fn validate_bytes(bytes: &[u8]) -> Result<()> {
     }
     let (document, binary) = parse_container(bytes)?;
     validate_asset(&document)?;
+    let required_extensions = validate_extensions(&document)?;
     validate_nodes(&document)?;
     let buffer_lengths = validate_buffers(&document, binary)?;
     let view_lengths = validate_buffer_views(&document, &buffer_lengths)?;
     validate_accessors(&document, &view_lengths)?;
-    validate_meshes(&document)?;
     validate_images(&document, &view_lengths)?;
-    validate_materials(&document)?;
+    let material_tex_coords = validate_materials(&document, &required_extensions)?;
+    validate_meshes(&document, &material_tex_coords)?;
     Ok(())
 }
 
@@ -144,6 +147,29 @@ fn validate_asset(document: &Value) -> Result<()> {
         bail!("glTF asset.version must be exactly 2.0");
     }
     Ok(())
+}
+
+fn validate_extensions(document: &Value) -> Result<BTreeSet<String>> {
+    let used = string_set(document, "extensionsUsed")?;
+    let required = string_set(document, "extensionsRequired")?;
+    for extension in &required {
+        if !used.contains(extension) {
+            bail!("glTF extensionsRequired entry '{extension}' is not listed in extensionsUsed");
+        }
+    }
+    Ok(required)
+}
+
+fn string_set(document: &Value, key: &str) -> Result<BTreeSet<String>> {
+    let mut values = BTreeSet::new();
+    for (index, entry) in array(document, key)?.iter().enumerate() {
+        let text = entry
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| anyhow!("glTF {key}[{index}] must be a non-empty string"))?;
+        values.insert(text.to_owned());
+    }
+    Ok(values)
 }
 
 /// Checks scene references and the node hierarchy, including cycles and nodes
@@ -354,7 +380,10 @@ fn validate_accessors(document: &Value, views: &[usize]) -> Result<()> {
     Ok(())
 }
 
-fn validate_materials(document: &Value) -> Result<()> {
+fn validate_materials(
+    document: &Value,
+    required_extensions: &BTreeSet<String>,
+) -> Result<Vec<BTreeSet<usize>>> {
     let images = array(document, "images")?;
     let samplers = array(document, "samplers")?;
     let textures = array(document, "textures")?;
@@ -375,34 +404,157 @@ fn validate_materials(document: &Value) -> Result<()> {
             &format!("textures[{index}].source"),
         )?;
     }
-    for (index, material) in array(document, "materials")?.iter().enumerate() {
-        let material = object(material, &format!("materials[{index}]"))?;
-        for key in ["normalTexture", "occlusionTexture", "emissiveTexture"] {
-            if let Some(reference) = material.get(key) {
-                validate_texture_reference(
-                    reference,
-                    textures.len(),
-                    &format!("materials[{index}].{key}"),
-                )?;
-            }
+    let materials = array(document, "materials")?;
+    let mut material_tex_coords = Vec::with_capacity(materials.len());
+    for (index, material) in materials.iter().enumerate() {
+        let mat_label = format!("materials[{index}]");
+        let material = object(material, &mat_label)?;
+        let mut tex_coords = BTreeSet::new();
+
+        if let Some(reference) = material.get("normalTexture") {
+            let label = format!("{mat_label}.normalTexture");
+            let normal = validate_texture_reference(
+                reference,
+                textures.len(),
+                required_extensions,
+                &mut tex_coords,
+                &label,
+            )?;
+            optional_finite_f64(normal, "scale", &label)?;
+        }
+        if let Some(reference) = material.get("occlusionTexture") {
+            let label = format!("{mat_label}.occlusionTexture");
+            let occlusion = validate_texture_reference(
+                reference,
+                textures.len(),
+                required_extensions,
+                &mut tex_coords,
+                &label,
+            )?;
+            optional_unit_f64(occlusion, "strength", &label)?;
+        }
+        if let Some(reference) = material.get("emissiveTexture") {
+            let label = format!("{mat_label}.emissiveTexture");
+            validate_texture_reference(
+                reference,
+                textures.len(),
+                required_extensions,
+                &mut tex_coords,
+                &label,
+            )?;
         }
         if let Some(pbr) = material.get("pbrMetallicRoughness") {
-            let pbr = object(pbr, &format!("materials[{index}].pbrMetallicRoughness"))?;
+            let pbr_label = format!("{mat_label}.pbrMetallicRoughness");
+            let pbr = object(pbr, &pbr_label)?;
+            optional_unit_f64(pbr, "metallicFactor", &pbr_label)?;
+            optional_unit_f64(pbr, "roughnessFactor", &pbr_label)?;
             for key in ["baseColorTexture", "metallicRoughnessTexture"] {
                 if let Some(reference) = pbr.get(key) {
                     validate_texture_reference(
                         reference,
                         textures.len(),
-                        &format!("materials[{index}].pbrMetallicRoughness.{key}"),
+                        required_extensions,
+                        &mut tex_coords,
+                        &format!("{pbr_label}.{key}"),
                     )?;
                 }
+            }
+        }
+        if let Some(extensions) = material.get("extensions") {
+            validate_material_extensions(
+                extensions,
+                textures.len(),
+                required_extensions,
+                &mut tex_coords,
+                &format!("{mat_label}.extensions"),
+            )?;
+        }
+        material_tex_coords.push(tex_coords);
+    }
+    Ok(material_tex_coords)
+}
+
+fn validate_material_extensions(
+    value: &Value,
+    textures: usize,
+    required_extensions: &BTreeSet<String>,
+    tex_coords: &mut BTreeSet<usize>,
+    label: &str,
+) -> Result<()> {
+    let extensions = object(value, label)?;
+    if let Some(clearcoat) = extensions.get("KHR_materials_clearcoat") {
+        let ext_label = format!("{label}.KHR_materials_clearcoat");
+        let clearcoat = object(clearcoat, &ext_label)?;
+        optional_unit_f64(clearcoat, "clearcoatFactor", &ext_label)?;
+        optional_unit_f64(clearcoat, "clearcoatRoughnessFactor", &ext_label)?;
+        for key in ["clearcoatTexture", "clearcoatRoughnessTexture"] {
+            if let Some(reference) = clearcoat.get(key) {
+                validate_texture_reference(
+                    reference,
+                    textures,
+                    required_extensions,
+                    tex_coords,
+                    &format!("{ext_label}.{key}"),
+                )?;
+            }
+        }
+        if let Some(reference) = clearcoat.get("clearcoatNormalTexture") {
+            let tex_label = format!("{ext_label}.clearcoatNormalTexture");
+            let normal = validate_texture_reference(
+                reference,
+                textures,
+                required_extensions,
+                tex_coords,
+                &tex_label,
+            )?;
+            optional_finite_f64(normal, "scale", &tex_label)?;
+        }
+    }
+    if let Some(ior) = extensions.get("KHR_materials_ior") {
+        let ext_label = format!("{label}.KHR_materials_ior");
+        let ior = object(ior, &ext_label)?;
+        optional_min_f64(ior, "ior", 1.0, &ext_label)?;
+    }
+    if let Some(transmission) = extensions.get("KHR_materials_transmission") {
+        let ext_label = format!("{label}.KHR_materials_transmission");
+        let transmission = object(transmission, &ext_label)?;
+        optional_unit_f64(transmission, "transmissionFactor", &ext_label)?;
+        if let Some(reference) = transmission.get("transmissionTexture") {
+            validate_texture_reference(
+                reference,
+                textures,
+                required_extensions,
+                tex_coords,
+                &format!("{ext_label}.transmissionTexture"),
+            )?;
+        }
+    }
+    if let Some(specular) = extensions.get("KHR_materials_specular") {
+        let ext_label = format!("{label}.KHR_materials_specular");
+        let specular = object(specular, &ext_label)?;
+        optional_unit_f64(specular, "specularFactor", &ext_label)?;
+        for key in ["specularTexture", "specularColorTexture"] {
+            if let Some(reference) = specular.get(key) {
+                validate_texture_reference(
+                    reference,
+                    textures,
+                    required_extensions,
+                    tex_coords,
+                    &format!("{ext_label}.{key}"),
+                )?;
             }
         }
     }
     Ok(())
 }
 
-fn validate_texture_reference(value: &Value, textures: usize, label: &str) -> Result<()> {
+fn validate_texture_reference<'a>(
+    value: &'a Value,
+    textures: usize,
+    required_extensions: &BTreeSet<String>,
+    tex_coords: &mut BTreeSet<usize>,
+    label: &str,
+) -> Result<&'a serde_json::Map<String, Value>> {
     let reference = object(value, label)?;
     index_value(
         reference
@@ -411,10 +563,32 @@ fn validate_texture_reference(value: &Value, textures: usize, label: &str) -> Re
         textures,
         &format!("{label}.index"),
     )?;
-    Ok(())
+    let explicit_tex_coord = optional_tex_coord(reference, &format!("{label}.texCoord"))?;
+    let mut transform_tex_coord = None;
+    if let Some(extensions) = reference.get("extensions") {
+        let ext_label = format!("{label}.extensions");
+        let extensions = object(extensions, &ext_label)?;
+        if let Some(transform) = extensions.get("KHR_texture_transform") {
+            let transform_label = format!("{ext_label}.KHR_texture_transform");
+            let transform = object(transform, &transform_label)?;
+            transform_tex_coord =
+                optional_tex_coord(transform, &format!("{transform_label}.texCoord"))?;
+        }
+    }
+    if let Some(override_coord) = transform_tex_coord {
+        tex_coords.insert(override_coord);
+        if let Some(base_coord) = explicit_tex_coord {
+            tex_coords.insert(base_coord);
+        } else if !required_extensions.contains("KHR_texture_transform") {
+            tex_coords.insert(0);
+        }
+    } else {
+        tex_coords.insert(explicit_tex_coord.unwrap_or(0));
+    }
+    Ok(reference)
 }
 
-fn validate_meshes(document: &Value) -> Result<()> {
+fn validate_meshes(document: &Value, material_tex_coords: &[BTreeSet<usize>]) -> Result<()> {
     let accessors = array(document, "accessors")?;
     let materials = array(document, "materials")?;
     for (mesh_index, mesh) in array(document, "meshes")?.iter().enumerate() {
@@ -445,7 +619,16 @@ fn validate_meshes(document: &Value) -> Result<()> {
                 index_value(indices, accessors.len(), &format!("{label}.indices"))?;
             }
             if let Some(material) = primitive.get("material") {
-                index_value(material, materials.len(), &format!("{label}.material"))?;
+                let material_index =
+                    index_value(material, materials.len(), &format!("{label}.material"))?;
+                for &tex_coord in &material_tex_coords[material_index] {
+                    let attribute = format!("TEXCOORD_{tex_coord}");
+                    if !attributes.contains_key(&attribute) {
+                        bail!(
+                            "{label} references materials[{material_index}] which requires {attribute}"
+                        );
+                    }
+                }
             }
         }
     }
@@ -544,6 +727,55 @@ fn optional_usize(object: &serde_json::Map<String, Value>, key: &str) -> Result<
             .map(|value| value as usize)
             .ok_or_else(|| anyhow!("{key} must be a non-negative integer")),
     }
+}
+
+fn optional_tex_coord(map: &serde_json::Map<String, Value>, label: &str) -> Result<Option<usize>> {
+    match map.get("texCoord") {
+        None => Ok(None),
+        Some(value) => value
+            .as_u64()
+            .and_then(|raw| usize::try_from(raw).ok())
+            .map(Some)
+            .ok_or_else(|| anyhow!("{label} must be a non-negative integer")),
+    }
+}
+
+fn optional_finite_f64(
+    map: &serde_json::Map<String, Value>,
+    key: &str,
+    label: &str,
+) -> Result<Option<f64>> {
+    match map.get(key) {
+        None => Ok(None),
+        Some(value) => value
+            .as_f64()
+            .filter(|number| number.is_finite())
+            .map(Some)
+            .ok_or_else(|| anyhow!("{label}.{key} must be a finite number")),
+    }
+}
+
+fn optional_unit_f64(map: &serde_json::Map<String, Value>, key: &str, label: &str) -> Result<()> {
+    if let Some(number) = optional_finite_f64(map, key, label)? {
+        if !(0.0..=1.0).contains(&number) {
+            bail!("{label}.{key} ({number}) must be within 0.0..=1.0");
+        }
+    }
+    Ok(())
+}
+
+fn optional_min_f64(
+    map: &serde_json::Map<String, Value>,
+    key: &str,
+    minimum: f64,
+    label: &str,
+) -> Result<()> {
+    if let Some(number) = optional_finite_f64(map, key, label)? {
+        if number < minimum {
+            bail!("{label}.{key} ({number}) must be >= {minimum}");
+        }
+    }
+    Ok(())
 }
 
 fn little_u32(bytes: &[u8], offset: usize) -> Result<u32> {
@@ -707,5 +939,158 @@ mod tests {
         file.set_len(MAX_GLB_BYTES as u64 + 1).unwrap();
         let error = validate(&path).unwrap_err().to_string();
         assert!(error.contains("256 MiB"), "{error}");
+    }
+
+    fn pbr_fixture(material_json: &str, attributes_json: &str, extensions_json: &str) -> Vec<u8> {
+        let json = format!(
+            r##"{{"asset":{{"version":"2.0"}}{extensions_json},"buffers":[{{"byteLength":24}}],"bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":12}},{{"buffer":0,"byteOffset":12,"byteLength":8}},{{"buffer":0,"byteOffset":20,"byteLength":4}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"}},{{"bufferView":1,"componentType":5126,"count":1,"type":"VEC2"}}],"images":[{{"bufferView":2,"mimeType":"image/png"}}],"textures":[{{"source":0}}],"materials":[{material_json}],"meshes":[{{"primitives":[{{"attributes":{{{attributes_json}}},"material":0}}]}}]}}"##
+        );
+        glb(&json, &[0; 24])
+    }
+
+    #[test]
+    fn accepts_valid_pbr_material_with_clearcoat_ior_and_dual_uv_occlusion() {
+        let bytes = pbr_fixture(
+            r##"{"pbrMetallicRoughness":{"metallicFactor":0.04,"roughnessFactor":0.34,"metallicRoughnessTexture":{"index":0,"texCoord":0}},"normalTexture":{"index":0,"scale":0.18},"occlusionTexture":{"index":0,"texCoord":1,"strength":0.78},"extensions":{"KHR_materials_clearcoat":{"clearcoatFactor":0.40,"clearcoatRoughnessFactor":0.16,"clearcoatTexture":{"index":0},"clearcoatRoughnessTexture":{"index":0},"clearcoatNormalTexture":{"index":0,"scale":0.5}},"KHR_materials_ior":{"ior":1.52},"KHR_materials_transmission":{"transmissionFactor":0.0,"transmissionTexture":{"index":0}},"KHR_materials_specular":{"specularFactor":0.9,"specularTexture":{"index":0},"specularColorTexture":{"index":0}}}}"##,
+            r##""POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":1"##,
+            r##","extensionsUsed":["KHR_materials_clearcoat","KHR_materials_ior","KHR_materials_transmission","KHR_materials_specular"],"extensionsRequired":["KHR_materials_clearcoat"]"##,
+        );
+        validate_bytes(&bytes).unwrap();
+    }
+
+    #[test]
+    fn rejects_extensions_required_not_listed_in_extensions_used() {
+        let bytes = glb(
+            r##"{"asset":{"version":"2.0"},"extensionsUsed":["KHR_materials_ior"],"extensionsRequired":["KHR_materials_clearcoat"]}"##,
+            &[],
+        );
+        let error = validate_bytes(&bytes).unwrap_err().to_string();
+        assert!(error.contains("KHR_materials_clearcoat"), "{error}");
+        assert!(error.contains("extensionsUsed"), "{error}");
+    }
+
+    #[test]
+    fn rejects_out_of_range_pbr_and_extension_scalars() {
+        for (material, expected) in [
+            (
+                r#"{"pbrMetallicRoughness":{"metallicFactor":1.2}}"#,
+                "metallicFactor",
+            ),
+            (
+                r#"{"pbrMetallicRoughness":{"roughnessFactor":-0.1}}"#,
+                "roughnessFactor",
+            ),
+            (
+                r#"{"occlusionTexture":{"index":0,"strength":1.5}}"#,
+                "strength",
+            ),
+            (r#"{"normalTexture":{"index":0,"scale":"bad"}}"#, "scale"),
+            (
+                r#"{"extensions":{"KHR_materials_clearcoat":{"clearcoatFactor":1.1}}}"#,
+                "clearcoatFactor",
+            ),
+            (
+                r#"{"extensions":{"KHR_materials_clearcoat":{"clearcoatRoughnessFactor":-0.01}}}"#,
+                "clearcoatRoughnessFactor",
+            ),
+            (
+                r#"{"extensions":{"KHR_materials_clearcoat":{"clearcoatNormalTexture":{"index":0,"scale":true}}}}"#,
+                "clearcoatNormalTexture.scale",
+            ),
+            (
+                r#"{"extensions":{"KHR_materials_ior":{"ior":0.95}}}"#,
+                "KHR_materials_ior.ior",
+            ),
+            (
+                r#"{"extensions":{"KHR_materials_transmission":{"transmissionFactor":1.05}}}"#,
+                "transmissionFactor",
+            ),
+            (
+                r#"{"extensions":{"KHR_materials_specular":{"specularFactor":-0.2}}}"#,
+                "specularFactor",
+            ),
+        ] {
+            let bytes = pbr_fixture(material, r#""POSITION":0,"TEXCOORD_0":1"#, "");
+            let error = validate_bytes(&bytes).unwrap_err().to_string();
+            assert!(error.contains(expected), "{material} -> {error}");
+        }
+    }
+
+    #[test]
+    fn rejects_missing_texcoord_required_by_material_or_texture_transform() {
+        let missing_uv1 = pbr_fixture(
+            r#"{"occlusionTexture":{"index":0,"texCoord":1,"strength":0.8}}"#,
+            r#""POSITION":0,"TEXCOORD_0":1"#,
+            "",
+        );
+        let error = validate_bytes(&missing_uv1).unwrap_err().to_string();
+        assert!(error.contains("TEXCOORD_1"), "{error}");
+
+        let missing_uv0 = pbr_fixture(
+            r#"{"pbrMetallicRoughness":{"metallicRoughnessTexture":{"index":0}}}"#,
+            r#""POSITION":0"#,
+            "",
+        );
+        let error = validate_bytes(&missing_uv0).unwrap_err().to_string();
+        assert!(error.contains("TEXCOORD_0"), "{error}");
+
+        let negative_tex_coord = pbr_fixture(
+            r#"{"normalTexture":{"index":0,"texCoord":-1}}"#,
+            r#""POSITION":0,"TEXCOORD_0":1"#,
+            "",
+        );
+        let error = validate_bytes(&negative_tex_coord).unwrap_err().to_string();
+        assert!(error.contains("texCoord"), "{error}");
+
+        let missing_transform_uv1 = pbr_fixture(
+            r#"{"normalTexture":{"index":0,"extensions":{"KHR_texture_transform":{"texCoord":1}}}}"#,
+            r#""POSITION":0,"TEXCOORD_0":1"#,
+            r#","extensionsUsed":["KHR_texture_transform"]"#,
+        );
+        let error = validate_bytes(&missing_transform_uv1)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("TEXCOORD_1"), "{error}");
+
+        let valid_transform_uv1 = pbr_fixture(
+            r#"{"normalTexture":{"index":0,"extensions":{"KHR_texture_transform":{"texCoord":1}}}}"#,
+            r#""POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":1"#,
+            r#","extensionsUsed":["KHR_texture_transform"]"#,
+        );
+        validate_bytes(&valid_transform_uv1).unwrap();
+    }
+
+    #[test]
+    fn rejects_invalid_extension_texture_indices() {
+        for (material, expected) in [
+            (
+                r#"{"extensions":{"KHR_materials_clearcoat":{"clearcoatTexture":{"index":1}}}}"#,
+                "clearcoatTexture.index",
+            ),
+            (
+                r#"{"extensions":{"KHR_materials_clearcoat":{"clearcoatRoughnessTexture":{"index":2}}}}"#,
+                "clearcoatRoughnessTexture.index",
+            ),
+            (
+                r#"{"extensions":{"KHR_materials_clearcoat":{"clearcoatNormalTexture":{"index":1}}}}"#,
+                "clearcoatNormalTexture.index",
+            ),
+            (
+                r#"{"extensions":{"KHR_materials_transmission":{"transmissionTexture":{"index":1}}}}"#,
+                "transmissionTexture.index",
+            ),
+            (
+                r#"{"extensions":{"KHR_materials_specular":{"specularTexture":{"index":1}}}}"#,
+                "specularTexture.index",
+            ),
+            (
+                r#"{"extensions":{"KHR_materials_specular":{"specularColorTexture":{"index":1}}}}"#,
+                "specularColorTexture.index",
+            ),
+        ] {
+            let bytes = pbr_fixture(material, r#""POSITION":0,"TEXCOORD_0":1"#, "");
+            let error = validate_bytes(&bytes).unwrap_err().to_string();
+            assert!(error.contains(expected), "{material} -> {error}");
+        }
     }
 }

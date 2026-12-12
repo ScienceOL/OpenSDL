@@ -7,18 +7,72 @@ from author import screen
 
 def palette():
     return {
-        "shell": material("Warm enamel", (0.73, 0.76, 0.74), roughness=0.30),
-        "trim": material("Graphite polymer", (0.025, 0.038, 0.042), roughness=0.42),
-        "steel": material("Satin stainless steel", (0.62, 0.68, 0.71), 0.85, 0.26),
+        "shell": material(
+            "Warm enamel",
+            (0.80, 0.82, 0.81),
+            metallic=0.04,
+            roughness=0.34,
+            coat_weight=0.40,
+            coat_roughness=0.16,
+            ior=1.52,
+            finish="powder_coat",
+        ),
+        "trim": material(
+            "Graphite polymer",
+            (0.032, 0.040, 0.046),
+            metallic=0.08,
+            roughness=0.44,
+            coat_weight=0.14,
+            coat_roughness=0.30,
+            ior=1.48,
+            finish="bead_blast",
+        ),
+        "steel": material(
+            "Satin stainless steel",
+            (0.70, 0.74, 0.77),
+            metallic=0.90,
+            roughness=0.25,
+            finish="brushed_steel",
+        ),
         "glass": material(
-            "Glass", (0.89, 0.96, 0.98), roughness=0.08, transmission=0.96
+            "Glass",
+            (0.89, 0.96, 0.98),
+            roughness=0.06,
+            transmission=0.96,
+            ior=1.46,
         ),
-        "rubber": material("Elastomer", (0.018, 0.023, 0.025), roughness=0.8),
-        "blue": material("Control accent", (0.08, 0.25, 0.29), 0.35, 0.30),
+        "rubber": material(
+            "Elastomer",
+            (0.018, 0.022, 0.025),
+            roughness=0.84,
+            finish="elastomer",
+        ),
+        "blue": material(
+            "Control accent",
+            (0.08, 0.25, 0.29),
+            metallic=0.28,
+            roughness=0.28,
+            coat_weight=0.42,
+            coat_roughness=0.14,
+            ior=1.52,
+            finish="powder_coat",
+        ),
         "water": material(
-            "Water", (0.39, 0.74, 0.82), roughness=0.1, transmission=0.80
+            "Water",
+            (0.39, 0.74, 0.82),
+            roughness=0.10,
+            transmission=0.80,
+            ior=1.33,
         ),
-        "white": material("Ceramic and PTFE", (0.91, 0.91, 0.87), roughness=0.28),
+        "white": material(
+            "Ceramic and PTFE",
+            (0.88, 0.88, 0.85),
+            roughness=0.22,
+            coat_weight=0.44,
+            coat_roughness=0.12,
+            ior=1.54,
+            finish="ceramic",
+        ),
     }
 
 

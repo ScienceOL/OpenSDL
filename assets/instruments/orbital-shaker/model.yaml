@@ -1,7 +1,7 @@
 {
   "id": "opensdl.os250",
   "name": "OS 250 Orbital Shaker",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "dimensions_m": [
     0.321,
     0.309,

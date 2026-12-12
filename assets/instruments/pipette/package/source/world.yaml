@@ -109,7 +109,7 @@
       "asset_ref": {
         "namespace": "opensdl",
         "name": "pipette",
-        "version": "1.0.2"
+        "version": "1.1.0"
       },
       "model": {
         "kind": "pipette",

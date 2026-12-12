@@ -1,7 +1,7 @@
 {
   "id": "opensdl.do20",
   "name": "DO 20 Drying Oven",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "dimensions_m": [
     0.32,
     0.336,

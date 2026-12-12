@@ -4,6 +4,9 @@ import { readFile } from "node:fs/promises";
 import { Box3, Mesh, Object3D, Vector3 } from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { bindInstrument, parseModel, parseModelState } from "./index.js";
+import { installNodeGltfImageSupport } from "./nodeGltfSupport.js";
+
+installNodeGltfImageSupport();
 const asset = new URL(
   "../../assets/instruments/analytical-balance/package/preview.glb",
   import.meta.url,

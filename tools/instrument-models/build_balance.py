@@ -16,16 +16,65 @@ SOURCE = REPO / "assets/instruments/analytical-balance"
 
 def create_model(p):
     palette = {
-        "shell": material("Warm ceramic enamel", (0.72, 0.75, 0.76), roughness=0.28),
-        "trim": material("Graphite polymer", (0.035, 0.048, 0.056), roughness=0.38),
-        "steel": material("Satin stainless steel", (0.65, 0.70, 0.74), 0.9, 0.24),
-        "glass": material(
-            "Draft shield glass", (0.88, 0.96, 0.98), roughness=0.08, transmission=0.96
+        "shell": material(
+            "Warm ceramic enamel",
+            (0.80, 0.82, 0.81),
+            metallic=0.04,
+            roughness=0.34,
+            coat_weight=0.40,
+            coat_roughness=0.16,
+            ior=1.52,
+            finish="powder_coat",
         ),
-        "rubber": material("Elastomer", (0.018, 0.022, 0.025), roughness=0.8),
-        "screen": material("Inactive display", (0.008, 0.018, 0.021), roughness=0.3),
-        "ink": material("Legends", (0.48, 0.58, 0.62), roughness=0.6),
-        "accent": material("Anodised dial", (0.10, 0.25, 0.30), 0.65, 0.28),
+        "trim": material(
+            "Graphite polymer",
+            (0.032, 0.040, 0.046),
+            metallic=0.08,
+            roughness=0.44,
+            coat_weight=0.14,
+            coat_roughness=0.30,
+            ior=1.48,
+            finish="bead_blast",
+        ),
+        "steel": material(
+            "Satin stainless steel",
+            (0.70, 0.74, 0.77),
+            metallic=0.90,
+            roughness=0.25,
+            finish="brushed_steel",
+        ),
+        "glass": material(
+            "Draft shield glass",
+            (0.88, 0.96, 0.98),
+            roughness=0.06,
+            transmission=0.96,
+            ior=1.46,
+        ),
+        "rubber": material(
+            "Elastomer",
+            (0.018, 0.022, 0.025),
+            roughness=0.84,
+            finish="elastomer",
+        ),
+        "screen": material(
+            "Display glass",
+            (0.008, 0.015, 0.020),
+            roughness=0.08,
+            coat_weight=0.90,
+            coat_roughness=0.05,
+            ior=1.52,
+        ),
+        "ink": material("Legends", (0.48, 0.58, 0.62), roughness=0.52),
+        "accent": material(
+            "Anodised dial",
+            (0.10, 0.25, 0.30),
+            metallic=0.65,
+            roughness=0.28,
+            coat_weight=0.32,
+            coat_roughness=0.16,
+            ior=1.52,
+            finish="powder_coat",
+        ),
     }
     root = component("instrument")
     parts = {

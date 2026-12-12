@@ -118,7 +118,7 @@
       "asset_ref": {
         "namespace": "opensdl",
         "name": "thermal-cycler",
-        "version": "1.0.0"
+        "version": "1.1.0"
       },
       "model": {
         "kind": "thermal_cycler",

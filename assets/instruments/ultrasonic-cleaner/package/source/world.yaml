@@ -154,7 +154,7 @@
       "asset_ref": {
         "namespace": "opensdl",
         "name": "ultrasonic-cleaner",
-        "version": "1.0.0"
+        "version": "1.1.0"
       },
       "model": {
         "kind": "ultrasonic_cleaner",

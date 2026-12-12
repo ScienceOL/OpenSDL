@@ -6,12 +6,13 @@
   "blender": "4.5.3 LTS",
   "build_hash": "67807e1800cc",
   "inputs": {
-    "assets/instruments/analytical-balance/model.yaml": "9fd893c73679c8ba8b83823b8bf67ada616abe9243e5259d752f8f867e088221",
+    "assets/instruments/analytical-balance/model.yaml": "daf788ce35de2bee41a9fe0d3f3d46fcacc3b332b76e86448d13a869d4e79551",
     "assets/instruments/analytical-balance/SOURCE.md": "2e4e7646a33d30ebfeabef14d2ca1c88917e1e282d5cc5c10ae9b06c4be7b9b3",
-    "tools/instrument-models/build_balance.py": "47eb4511da6fd8ad76d002ed2c2773dd1b14bf1c5c7fe6fd359c89960670d23d",
-    "tools/instrument-models/author.py": "3b439e95fe0c6f2ce5065f2fedfb2194721eac22fac175eb152ad33cca633f34",
-    "tools/instrument-models/geometry.py": "cf20d74322069da94b99c6e86b9e871dfd8d9efeac9b71e4ff1294a0540e4691",
+    "tools/instrument-models/build_balance.py": "669a914adbb8d933ea3de8b42e6f022e0e2404159aaafd9ece002fa39e102b16",
+    "tools/instrument-models/author.py": "0b08a1806b2f223607d4f4778238dc24e4879615ebc3a3ce7899252a965bfd06",
+    "tools/instrument-models/geometry.py": "4f32a3ec6da0abd39331178772f6125932a5b5d4970677e9bc26b217b0284728",
     "tools/instrument-models/origin.py": "c06271ec0c4ad1b173af5e5f5da0a00dc38ee48e32ec1a29a92570eed0e54e76",
+    "tools/instrument-models/pbr_standard.py": "bdd3b34846f7fa6ed4f6d48da866c805388638e2d88791a8bb518d3ca1148138",
     "tools/instrument-models/optimize.py": "16756670d8c95339063d589ca1c7705911950851cb92c69cc9885e2116afa139"
   }
 }

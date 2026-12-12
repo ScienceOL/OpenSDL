@@ -6,14 +6,15 @@
   "blender": "4.5.3 LTS",
   "build_hash": "67807e1800cc",
   "inputs": {
-    "assets/instruments/uv-vis-spectrophotometer/model.yaml": "dba43faa191ae99ddd93fab2432663fd2323bb9c38fe80f241cf794a73215e8d",
+    "assets/instruments/uv-vis-spectrophotometer/model.yaml": "e5f3ca1fce6f44f1005b95a2305284ba3f86bcd44841451c22bd66384b847b1e",
     "assets/instruments/uv-vis-spectrophotometer/SOURCE.md": "36f00e95be09f13bcc97499bc407ac9a962f650ab395cf6dca6d4714cb232988",
     "assets/instruments/uv-vis-spectrophotometer/geometry.py": "174ccd691067c212a167775b436c2a94b24bf809399a5011c5bfe664573f99cd",
-    "tools/instrument-models/author.py": "3b439e95fe0c6f2ce5065f2fedfb2194721eac22fac175eb152ad33cca633f34",
-    "tools/instrument-models/geometry.py": "cf20d74322069da94b99c6e86b9e871dfd8d9efeac9b71e4ff1294a0540e4691",
+    "tools/instrument-models/author.py": "0b08a1806b2f223607d4f4778238dc24e4879615ebc3a3ce7899252a965bfd06",
+    "tools/instrument-models/geometry.py": "4f32a3ec6da0abd39331178772f6125932a5b5d4970677e9bc26b217b0284728",
     "tools/instrument-models/origin.py": "c06271ec0c4ad1b173af5e5f5da0a00dc38ee48e32ec1a29a92570eed0e54e76",
     "tools/instrument-models/build_catalog.py": "422ea1221f1c85007cec46ec087e9ad9265e3e81f3d499db3abe9b46d560509b",
-    "tools/instrument-models/bench_helpers.py": "1cd3a5cfc33a5788cd5b538c5dacee199a56805373f8b830047c82d2643add67",
+    "tools/instrument-models/pbr_standard.py": "bdd3b34846f7fa6ed4f6d48da866c805388638e2d88791a8bb518d3ca1148138",
+    "tools/instrument-models/bench_helpers.py": "e8942b37f3ce53dda7616af9792043fe32d5ff3ac2b876df3fe60470c9d2f350",
     "tools/instrument-models/optimize.py": "16756670d8c95339063d589ca1c7705911950851cb92c69cc9885e2116afa139"
   }
 }

@@ -1,7 +1,7 @@
 {
   "id": "opensdl.p200",
   "name": "P 200 Single Channel Pipette",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "dimensions_m": [
     0.15,
     0.1,

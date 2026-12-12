@@ -4,7 +4,7 @@
   "metadata": {
     "name": "vacuum-filtration",
     "displayName": "VF 100 Vacuum Filtration Assembly",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "Original OpenSDL filtration bench with hollow receiver and sidearm, open funnel drain, perforated support, filter disc, collet seal, vent and continuous hollow vacuum hose. Declared synthetic liquid conductance and gas headspace balance. No real separation efficiency, particle capture or pressure certification.",
     "tags": [
       "original",

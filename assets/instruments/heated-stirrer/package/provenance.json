@@ -6,12 +6,13 @@
   "blender": "4.5.3 LTS",
   "build_hash": "67807e1800cc",
   "inputs": {
-    "assets/instruments/heated-stirrer/model.yaml": "d8d52229de629aaa281b454b0f28218ecd07c8aa13ebb34c72a4b22912128e73",
+    "assets/instruments/heated-stirrer/model.yaml": "671182efb9adce792178b2a9511b60b72bd135ea55f7f3c10e48840d2c6c672d",
     "assets/instruments/heated-stirrer/SOURCE.md": "c85ad7dba3971a7a418ef30cc184dc42acd5c1c01427f56883d39141c276de49",
-    "tools/instrument-models/build_stirrer.py": "6911c3aab85b5a3f4644426fb27c54942ab1ff5623b49a5b40bdced3c1d492b9",
-    "tools/instrument-models/author.py": "3b439e95fe0c6f2ce5065f2fedfb2194721eac22fac175eb152ad33cca633f34",
-    "tools/instrument-models/geometry.py": "cf20d74322069da94b99c6e86b9e871dfd8d9efeac9b71e4ff1294a0540e4691",
+    "tools/instrument-models/build_stirrer.py": "8b4fc5a67bea4c94057eeec36e8a2b4839420ffc921017598b27f4b9b1556abf",
+    "tools/instrument-models/author.py": "0b08a1806b2f223607d4f4778238dc24e4879615ebc3a3ce7899252a965bfd06",
+    "tools/instrument-models/geometry.py": "4f32a3ec6da0abd39331178772f6125932a5b5d4970677e9bc26b217b0284728",
     "tools/instrument-models/origin.py": "c06271ec0c4ad1b173af5e5f5da0a00dc38ee48e32ec1a29a92570eed0e54e76",
+    "tools/instrument-models/pbr_standard.py": "bdd3b34846f7fa6ed4f6d48da866c805388638e2d88791a8bb518d3ca1148138",
     "tools/instrument-models/optimize.py": "16756670d8c95339063d589ca1c7705911950851cb92c69cc9885e2116afa139"
   }
 }
