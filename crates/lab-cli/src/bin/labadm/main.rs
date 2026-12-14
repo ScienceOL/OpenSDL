@@ -6,7 +6,7 @@ mod operator;
 mod routes;
 
 use std::{
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
 };
 
@@ -134,8 +134,11 @@ async fn manage(command: Command, path: &Path) -> Result<()> {
             };
             let mut server = Server::builder().tls_config(config.incoming.load(path)?.server())?;
             let listener = TcpListener::bind(config.listen).await?;
-            let gateway = prepare_account_gateway(config.account_gateway, &control).await?;
-            log::info!("control plane listening on {}", listener.local_addr()?);
+            let control_addr = listener.local_addr()?;
+            let gateway =
+                prepare_account_gateway(config.account_gateway, &control, control_addr.ip())
+                    .await?;
+            log::info!("control plane listening on {control_addr}");
             let serving = server
                 .add_service(
                     ControlPlaneServer::new(control)
@@ -165,6 +168,7 @@ struct AccountGateway {
 async fn prepare_account_gateway(
     config: Option<AccountGatewayConfig>,
     control: &Control,
+    control_ip: IpAddr,
 ) -> Result<Option<AccountGateway>> {
     let Some(config) = config else {
         return Ok(None);
@@ -184,7 +188,15 @@ async fn prepare_account_gateway(
     let listener = TcpListener::bind(config.listen)
         .await
         .context("bind account gateway")?;
-    let gateway = gateway::Gateway::new(control.clone(), config.instance);
+    let gateway_ip = listener
+        .local_addr()
+        .context("read account gateway local address")?
+        .ip();
+    let gateway = gateway::Gateway::new(
+        control.clone(),
+        config.instance,
+        vec![control_ip, gateway_ip],
+    );
     Ok(Some(AccountGateway {
         listener,
         account,

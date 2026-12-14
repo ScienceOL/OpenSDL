@@ -3,7 +3,11 @@ mod identity;
 mod inventory;
 mod wait;
 
-use std::{pin::Pin, sync::Arc};
+use std::{
+    net::{IpAddr, SocketAddr, UdpSocket},
+    pin::Pin,
+    sync::Arc,
+};
 
 use futures_util::{Stream, StreamExt};
 use osdl_proto::{
@@ -28,6 +32,7 @@ type RpcStream<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send + 'stati
 pub struct Gateway {
     control: Arc<Control>,
     instance: Arc<str>,
+    control_plane_ips: Arc<[IpAddr]>,
     started_at: prost_types::Timestamp,
     event_dials: Arc<Semaphore>,
     event_subscriptions: Arc<Semaphore>,
@@ -35,15 +40,24 @@ pub struct Gateway {
 }
 
 impl Gateway {
-    pub fn new(control: Control, instance: String) -> Self {
+    pub fn new(
+        control: Control,
+        instance: String,
+        control_plane_ips: impl IntoIterator<Item = IpAddr>,
+    ) -> Self {
         Self {
             control: Arc::new(control),
             instance: instance.into(),
+            control_plane_ips: collect_control_plane_ips(control_plane_ips).into(),
             started_at: now_ts(),
             event_dials: Arc::new(Semaphore::new(PAGE_SIZE)),
             event_subscriptions: Arc::new(Semaphore::new(EVENT_SUBSCRIPTION_LIMIT)),
             fanout_requests: Arc::new(Semaphore::new(FANOUT_REQUEST_LIMIT)),
         }
+    }
+
+    pub(super) fn is_control_plane_address(&self, worker_ip: IpAddr) -> bool {
+        is_control_plane_ip(worker_ip, &self.control_plane_ips, probe_local_interface)
     }
 
     fn fanout_permit(&self) -> Result<tokio::sync::SemaphorePermit<'_>, Status> {
@@ -239,9 +253,73 @@ fn command_error(error: Status) -> Status {
     }
 }
 
+fn canonical_ip(address: IpAddr) -> IpAddr {
+    match address {
+        IpAddr::V4(ipv4) => IpAddr::V4(ipv4),
+        IpAddr::V6(ipv6) => ipv6
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(ipv6)),
+    }
+}
+
+fn collect_control_plane_ips(addresses: impl IntoIterator<Item = IpAddr>) -> Vec<IpAddr> {
+    let mut unique = Vec::new();
+    for address in addresses {
+        let normalized = canonical_ip(address);
+        if normalized.is_unspecified() || unique.contains(&normalized) {
+            continue;
+        }
+        unique.push(normalized);
+    }
+    unique
+}
+
+fn is_control_plane_ip(
+    worker_ip: IpAddr,
+    control_plane_ips: &[IpAddr],
+    local_probe: impl FnOnce(IpAddr) -> bool,
+) -> bool {
+    let normalized = canonical_ip(worker_ip);
+    if normalized.is_unspecified() {
+        return false;
+    }
+    if normalized.is_loopback() {
+        return true;
+    }
+    if control_plane_ips.contains(&normalized) {
+        return true;
+    }
+    local_probe(normalized)
+}
+
+fn probe_local_interface(address: IpAddr) -> bool {
+    if nonlocal_bind_enabled(address) {
+        return false;
+    }
+    UdpSocket::bind(SocketAddr::new(address, 0)).is_ok()
+}
+
+#[cfg(target_os = "linux")]
+fn nonlocal_bind_enabled(address: IpAddr) -> bool {
+    let sysctl_path = match address {
+        IpAddr::V4(_) => "/proc/sys/net/ipv4/ip_nonlocal_bind",
+        IpAddr::V6(_) => "/proc/sys/net/ipv6/ip_nonlocal_bind",
+    };
+    std::fs::read_to_string(sysctl_path)
+        .map(|value| value.trim() == "1")
+        .unwrap_or(false)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn nonlocal_bind_enabled(_address: IpAddr) -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::{Ipv4Addr, Ipv6Addr};
 
     #[test]
     fn command_errors_do_not_claim_that_a_dispatched_action_failed() {
@@ -252,5 +330,55 @@ mod tests {
         assert_eq!(before_dispatch.code(), Code::Unavailable);
         let rejected = command_error(Status::not_found("worker missing"));
         assert_eq!(rejected.code(), Code::NotFound);
+    }
+
+    #[test]
+    fn control_plane_ip_matches_loopback_bound_and_mapped_addresses() {
+        let bound = collect_control_plane_ips([
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            IpAddr::V4(Ipv4Addr::new(100, 64, 0, 10)),
+            IpAddr::V6(Ipv4Addr::new(100, 64, 0, 10).to_ipv6_mapped()),
+        ]);
+        assert_eq!(bound, vec![IpAddr::V4(Ipv4Addr::new(100, 64, 0, 10))]);
+
+        assert!(is_control_plane_ip(
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            &bound,
+            |_| panic!("loopback must not invoke local probe"),
+        ));
+        assert!(is_control_plane_ip(
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+            &bound,
+            |_| panic!("loopback must not invoke local probe"),
+        ));
+        assert!(is_control_plane_ip(
+            IpAddr::V4(Ipv4Addr::new(100, 64, 0, 10)),
+            &bound,
+            |_| panic!("bound IP must not invoke local probe"),
+        ));
+        assert!(is_control_plane_ip(
+            IpAddr::V6(Ipv4Addr::new(100, 64, 0, 10).to_ipv6_mapped()),
+            &bound,
+            |_| panic!("mapped bound IP must not invoke local probe"),
+        ));
+        assert!(!is_control_plane_ip(
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            &bound,
+            |_| panic!("unspecified IP must not invoke local probe"),
+        ));
+        assert!(!is_control_plane_ip(
+            IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+            &bound,
+            |_| panic!("unspecified IP must not invoke local probe"),
+        ));
+    }
+
+    #[test]
+    fn control_plane_ip_delegates_unknown_addresses_to_local_probe() {
+        let bound = collect_control_plane_ips([IpAddr::V4(Ipv4Addr::new(100, 64, 0, 10))]);
+        let second_nic = IpAddr::V4(Ipv4Addr::new(192, 168, 10, 10));
+        let remote_worker = IpAddr::V4(Ipv4Addr::new(100, 64, 0, 22));
+        assert!(is_control_plane_ip(second_nic, &bound, |ip| ip == second_nic));
+        assert!(!is_control_plane_ip(remote_worker, &bound, |_| false));
     }
 }

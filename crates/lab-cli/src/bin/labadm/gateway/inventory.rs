@@ -1,4 +1,4 @@
-use std::future::Future;
+use std::{future::Future, net::IpAddr};
 
 use futures_util::{stream, StreamExt};
 use osdl_proto::v1 as pb;
@@ -21,7 +21,7 @@ impl Gateway {
         self.control.workers.channel(worker).map(WorkerClient::new)
     }
 
-    async fn inventory<T, F, A>(&self, fetch: F) -> Result<Vec<(Id, Option<T>)>, Status>
+    async fn inventory<T, F, A>(&self, fetch: F) -> Result<Vec<(Worker, Option<T>)>, Status>
     where
         T: Message + Send,
         F: Fn(WorkerClient, Id) -> A + Sync,
@@ -45,7 +45,7 @@ impl Gateway {
                         error.code()
                     );
                 }
-                (worker.id, result.ok())
+                (worker, result.ok())
             }
         }))
         .buffer_unordered(PAGE_SIZE);
@@ -108,26 +108,34 @@ impl Gateway {
                 }
             })
             .await?;
-        let mut response = pb::ListDevicesResponse::default();
-        for (worker, result) in inventory {
-            let available = result.is_some();
-            let mut status = match result {
-                Some(mut result) => {
-                    response.devices.append(&mut result.devices);
-                    result.workers.pop().unwrap_or_default()
-                }
-                None => pb::WorkerStatus::default(),
-            };
-            status.id = worker.to_string();
-            status.available = available;
-            response.workers.push(status);
-        }
-        response
-            .workers
-            .sort_unstable_by(|left, right| left.id.cmp(&right.id));
-        enforce_size(response.encoded_len())?;
-        Ok(response)
+        assemble_device_inventory(inventory, |address| self.is_control_plane_address(address))
     }
+}
+
+fn assemble_device_inventory(
+    inventory: Vec<(Worker, Option<pb::ListDevicesResponse>)>,
+    is_control_plane: impl Fn(IpAddr) -> bool,
+) -> Result<pb::ListDevicesResponse, Status> {
+    let mut response = pb::ListDevicesResponse::default();
+    for (worker, result) in inventory {
+        let available = result.is_some();
+        let mut status = match result {
+            Some(mut result) => {
+                response.devices.append(&mut result.devices);
+                result.workers.pop().unwrap_or_default()
+            }
+            None => pb::WorkerStatus::default(),
+        };
+        status.id = worker.id.to_string();
+        status.available = available;
+        status.control_plane = is_control_plane(worker.address.ip()).then_some(true);
+        response.workers.push(status);
+    }
+    response
+        .workers
+        .sort_unstable_by(|left, right| left.id.cmp(&right.id));
+    enforce_size(response.encoded_len())?;
+    Ok(response)
 }
 
 fn enforce_size(bytes: usize) -> Result<(), Status> {
@@ -137,4 +145,85 @@ fn enforce_size(bytes: usize) -> Result<(), Status> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{Ipv4Addr, SocketAddr};
+
+    fn worker(name: &str, octet: u8) -> Worker {
+        Worker {
+            id: name.parse().unwrap(),
+            address: SocketAddr::from((Ipv4Addr::new(100, 64, 0, octet), 7444)),
+        }
+    }
+
+    #[test]
+    fn device_inventory_marks_cohosted_workers_authoritatively_and_strips_spoofs() {
+        let control_ip = IpAddr::V4(Ipv4Addr::new(100, 64, 0, 10));
+        let assembled = assemble_device_inventory(
+            vec![
+                (
+                    worker("scienceol", 12),
+                    Some(pb::ListDevicesResponse {
+                        devices: Vec::new(),
+                        workers: vec![pb::WorkerStatus {
+                            id: "scienceol".into(),
+                            available: true,
+                            os: Some("ubuntu".into()),
+                            control_plane: Some(true),
+                            ..Default::default()
+                        }],
+                    }),
+                ),
+                (
+                    worker("gamma", 10),
+                    Some(pb::ListDevicesResponse {
+                        devices: Vec::new(),
+                        workers: vec![pb::WorkerStatus {
+                            id: "gamma".into(),
+                            available: true,
+                            os: Some("ubuntu".into()),
+                            cpu_percent: Some(3.5),
+                            control_plane: Some(false),
+                            ..Default::default()
+                        }],
+                    }),
+                ),
+                (worker("lab-ctl", 11), None),
+            ],
+            |address| address == control_ip,
+        )
+        .unwrap();
+
+        assert_eq!(assembled.workers.len(), 3);
+        assert_eq!(assembled.workers[0].id, "gamma");
+        assert!(assembled.workers[0].available);
+        assert_eq!(assembled.workers[0].os.as_deref(), Some("ubuntu"));
+        assert_eq!(assembled.workers[0].cpu_percent, Some(3.5));
+        assert_eq!(assembled.workers[0].control_plane, Some(true));
+
+        assert_eq!(assembled.workers[1].id, "lab-ctl");
+        assert!(!assembled.workers[1].available);
+        assert_eq!(assembled.workers[1].control_plane, None);
+
+        assert_eq!(assembled.workers[2].id, "scienceol");
+        assert!(assembled.workers[2].available);
+        assert_eq!(assembled.workers[2].control_plane, None);
+    }
+
+    #[test]
+    fn device_inventory_preserves_control_plane_flag_when_cohosted_worker_is_offline() {
+        let control_ip = IpAddr::V4(Ipv4Addr::new(100, 64, 0, 10));
+        let assembled = assemble_device_inventory(vec![(worker("gamma", 10), None)], |address| {
+            address == control_ip
+        })
+        .unwrap();
+
+        assert_eq!(assembled.workers.len(), 1);
+        assert_eq!(assembled.workers[0].id, "gamma");
+        assert!(!assembled.workers[0].available);
+        assert_eq!(assembled.workers[0].control_plane, Some(true));
+    }
 }

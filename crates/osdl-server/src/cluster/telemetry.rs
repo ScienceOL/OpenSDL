@@ -67,6 +67,7 @@ impl WorkerTelemetry {
             memory_used_bytes: memory.map(|(used, _)| used),
             memory_total_bytes: memory.map(|(_, total)| total),
             os: current_os(),
+            control_plane: None,
         };
         *last = Some(Sample {
             at,
