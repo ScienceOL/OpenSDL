@@ -108,13 +108,14 @@ impl Gateway {
                 }
             })
             .await?;
-        assemble_device_inventory(inventory, |address| self.is_control_plane_address(address))
+        let mut matcher = self.control_plane_matcher();
+        assemble_device_inventory(inventory, |address| matcher.matches(address))
     }
 }
 
 fn assemble_device_inventory(
     inventory: Vec<(Worker, Option<pb::ListDevicesResponse>)>,
-    is_control_plane: impl Fn(IpAddr) -> bool,
+    mut is_control_plane: impl FnMut(IpAddr) -> bool,
 ) -> Result<pb::ListDevicesResponse, Status> {
     let mut response = pb::ListDevicesResponse::default();
     for (worker, result) in inventory {

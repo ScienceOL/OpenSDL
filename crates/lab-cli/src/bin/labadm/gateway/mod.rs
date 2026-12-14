@@ -56,8 +56,8 @@ impl Gateway {
         }
     }
 
-    pub(super) fn is_control_plane_address(&self, worker_ip: IpAddr) -> bool {
-        is_control_plane_ip(worker_ip, &self.control_plane_ips, probe_local_interface)
+    pub(super) fn control_plane_matcher(&self) -> ControlPlaneMatcher<'_> {
+        ControlPlaneMatcher::new(&self.control_plane_ips)
     }
 
     fn fanout_permit(&self) -> Result<tokio::sync::SemaphorePermit<'_>, Status> {
@@ -293,11 +293,43 @@ fn is_control_plane_ip(
     local_probe(normalized)
 }
 
-fn probe_local_interface(address: IpAddr) -> bool {
-    if nonlocal_bind_enabled(address) {
-        return false;
+pub(super) struct ControlPlaneMatcher<'a> {
+    control_plane_ips: &'a [IpAddr],
+    ipv4_nonlocal_bind: Option<bool>,
+    ipv6_nonlocal_bind: Option<bool>,
+}
+
+impl<'a> ControlPlaneMatcher<'a> {
+    fn new(control_plane_ips: &'a [IpAddr]) -> Self {
+        Self {
+            control_plane_ips,
+            ipv4_nonlocal_bind: None,
+            ipv6_nonlocal_bind: None,
+        }
     }
-    UdpSocket::bind(SocketAddr::new(address, 0)).is_ok()
+
+    pub(super) fn matches(&mut self, worker_ip: IpAddr) -> bool {
+        is_control_plane_ip(worker_ip, self.control_plane_ips, |address| {
+            let blocked = match address {
+                IpAddr::V4(_) => *self
+                    .ipv4_nonlocal_bind
+                    .get_or_insert_with(|| nonlocal_bind_enabled(address)),
+                IpAddr::V6(_) => *self
+                    .ipv6_nonlocal_bind
+                    .get_or_insert_with(|| nonlocal_bind_enabled(address)),
+            };
+            !blocked && UdpSocket::bind(SocketAddr::new(address, 0)).is_ok()
+        })
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn parse_nonlocal_bind_sysctl(result: std::io::Result<String>) -> bool {
+    match result {
+        Ok(value) => value.trim() != "0",
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => true,
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -306,9 +338,7 @@ fn nonlocal_bind_enabled(address: IpAddr) -> bool {
         IpAddr::V4(_) => "/proc/sys/net/ipv4/ip_nonlocal_bind",
         IpAddr::V6(_) => "/proc/sys/net/ipv6/ip_nonlocal_bind",
     };
-    std::fs::read_to_string(sysctl_path)
-        .map(|value| value.trim() == "1")
-        .unwrap_or(false)
+    parse_nonlocal_bind_sysctl(std::fs::read_to_string(sysctl_path))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -380,5 +410,20 @@ mod tests {
         let remote_worker = IpAddr::V4(Ipv4Addr::new(100, 64, 0, 22));
         assert!(is_control_plane_ip(second_nic, &bound, |ip| ip == second_nic));
         assert!(!is_control_plane_ip(remote_worker, &bound, |_| false));
+    }
+
+    #[test]
+    fn nonlocal_bind_sysctl_fails_closed_on_unreadable_or_nonzero_values() {
+        assert!(!parse_nonlocal_bind_sysctl(Ok("0\n".into())));
+        assert!(!parse_nonlocal_bind_sysctl(Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "missing",
+        ))));
+        assert!(parse_nonlocal_bind_sysctl(Ok("1\n".into())));
+        assert!(parse_nonlocal_bind_sysctl(Ok("".into())));
+        assert!(parse_nonlocal_bind_sysctl(Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "denied",
+        ))));
     }
 }
