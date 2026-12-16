@@ -3,6 +3,7 @@
 use crate::atomic_file;
 use crate::authorization::lease::Resource;
 use anyhow::{ensure, Context};
+use base64::Engine as _;
 use osdl_proto::v1 as pb;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -17,8 +18,10 @@ use uuid::Uuid;
 #[cfg(test)]
 mod tests;
 
-const MAX_PROFILE_BYTES: u64 = 4096;
+const MAX_PROFILE_BYTES: u64 = 64 * 1024;
 const MAX_NAME_CHARS: usize = 128;
+const MAX_CUSTOM_ICON_BYTES: usize = 24 * 1024;
+const MAX_CUSTOM_ICON_DATA_URL_BYTES: usize = 32_800;
 const VALID_ICONS: &[&str] = &[
     "",
     "flask",
@@ -130,8 +133,7 @@ impl Store {
         request: pb::UpdateLabProfileRequest,
         authority: Option<Resource>,
     ) -> Result<(pb::LabProfile, Option<Resource>), Status> {
-        let icon = request.icon.trim();
-        validate(&request.name, &request.description, icon)
+        validate(&request.name, &request.description, &request.icon)
             .map_err(|error| Status::invalid_argument(error.to_string()))?;
         let name = request.name.trim();
         let writer = self.writer.clone().lock_owned().await;
@@ -141,14 +143,14 @@ impl Store {
         }
         if current.name == name
             && current.description == request.description
-            && current.icon == icon
+            && current.icon == request.icon
         {
             return Ok((current.response(true), authority));
         }
         let next = Profile {
             name: name.to_owned(),
             description: request.description,
-            icon: icon.to_owned(),
+            icon: request.icon,
             revision: Uuid::new_v4().to_string(),
         };
         tokio::task::spawn_blocking(move || {
@@ -207,10 +209,49 @@ fn validate(name: &str, description: &str, icon: &str) -> anyhow::Result<()> {
         "description must be at most 500 characters of text",
     );
     ensure!(
-        VALID_ICONS.contains(&icon),
+        is_valid_icon(icon),
         "icon must be a supported laboratory icon",
     );
     Ok(())
+}
+
+type MagicMatcher = fn(&[u8]) -> bool;
+
+const CUSTOM_ICON_FORMATS: &[(&str, MagicMatcher)] = &[
+    ("data:image/png;base64,", is_png_magic),
+    ("data:image/webp;base64,", is_webp_magic),
+    ("data:image/jpeg;base64,", is_jpeg_magic),
+];
+
+fn is_png_magic(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+}
+
+fn is_jpeg_magic(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+}
+
+fn is_webp_magic(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")
+}
+
+fn is_valid_icon(icon: &str) -> bool {
+    if VALID_ICONS.contains(&icon) {
+        return true;
+    }
+    if icon.len() > MAX_CUSTOM_ICON_DATA_URL_BYTES {
+        return false;
+    }
+    let Some((payload, matches_magic)) = CUSTOM_ICON_FORMATS
+        .iter()
+        .find_map(|&(prefix, matcher)| icon.strip_prefix(prefix).map(|payload| (payload, matcher)))
+    else {
+        return false;
+    };
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(payload) else {
+        return false;
+    };
+    bytes.len() <= MAX_CUSTOM_ICON_BYTES && matches_magic(&bytes)
 }
 
 fn hostname_display_name(host: &str, instance: &str) -> String {
