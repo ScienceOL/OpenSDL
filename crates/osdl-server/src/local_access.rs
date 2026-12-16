@@ -57,6 +57,7 @@ mod tests {
             },
             lock_dir: locks.clone(),
             auth: crate::auth::ListenerAuth::Local,
+            simulation_plane: None,
         };
         let service = tokio::spawn(crate::serve_with_worker(
             handle,
@@ -178,6 +179,7 @@ mod unix_tests {
                 },
                 lock_dir: temp.path().join("locks"),
                 auth: crate::auth::ListenerAuth::Bearer("static-test".into()),
+                simulation_plane: None,
             },
         ));
         tokio::time::timeout(std::time::Duration::from_secs(2), async {

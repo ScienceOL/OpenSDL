@@ -60,6 +60,10 @@ impl WorkerListener {
         &self.name
     }
 
+    pub fn local_addr(&self) -> SocketAddr {
+        self.address
+    }
+
     fn identity(&self) -> ServerIdentity {
         ServerIdentity {
             instance: self.name.clone(),
@@ -78,7 +82,7 @@ impl WorkerListener {
         let service = OsdlService::with_shutdown(engine.clone(), self.identity(), shutdown.clone());
         let mut listeners = JoinSet::new();
         listeners.spawn(self.listen(engine.clone(), service, stopped));
-        crate::supervise_listeners(engine, shutdown, stop, listeners).await
+        crate::supervise_listeners(engine, shutdown, Arc::new(stop), listeners).await
     }
 
     pub(crate) async fn listen(

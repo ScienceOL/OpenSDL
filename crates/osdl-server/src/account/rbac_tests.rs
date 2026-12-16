@@ -52,6 +52,7 @@ pub(super) fn bound_account() -> (TempDir, Paths, AccountAuth, Ed25519KeyPair) {
 
 struct Gateway {
     _root: TempDir,
+    pub state_dir: std::path::PathBuf,
     pub key: Ed25519KeyPair,
     pub external: Channel,
     administration: AdminClient<Channel>,
@@ -103,6 +104,7 @@ impl Gateway {
         let upstream = crate::OsdlService::new(engine.handle(), identity);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
+        let state_dir = paths.state_dir.clone();
         let endpoint = tokio::spawn(async move {
             crate::serve_account_endpoint(listener, auth, upstream, None, &paths.state_dir)
                 .await
@@ -115,6 +117,7 @@ impl Gateway {
             .unwrap();
         Self {
             _root: root,
+            state_dir,
             key,
             external,
             administration: AdminClient::new(local),
@@ -486,4 +489,331 @@ fn account_memberships_reload_bound_to_one_lab_and_a_single_writer() {
             .code(),
         Code::Unauthenticated
     );
+}
+
+#[tokio::test]
+async fn account_gateway_enforces_rbac_across_simulation_plane_and_hub_config() {
+    use sha2::{Digest, Sha256};
+    use tokio_stream::StreamExt;
+
+    let mut gateway = Gateway::start().await;
+    gateway
+        .grant(VIEWER, pb::AccountRole::Viewer)
+        .await
+        .unwrap();
+    gateway
+        .grant(OPERATOR, pb::AccountRole::Operator)
+        .await
+        .unwrap();
+    gateway.grant(ADMIN, pb::AccountRole::Admin).await.unwrap();
+
+    let mut osdl_client = pb::osdl_client::OsdlClient::new(gateway.external.clone());
+    let mut sim_client = pb::simulation_client::SimulationClient::new(gateway.external.clone());
+    let viewer_claims = || member_claims(VIEWER, "opensdl:read");
+    let operator_claims = || member_claims(OPERATOR, "opensdl:read opensdl:operate");
+    let admin_claims = || member_claims(ADMIN, "opensdl:read opensdl:operate");
+
+    let status = osdl_client
+        .status(authorized(
+            pb::StatusRequest {},
+            &gateway.key,
+            viewer_claims(),
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        status.capabilities,
+        Some(pb::LabCapabilities {
+            has_physical: true,
+            has_simulation: true,
+        })
+    );
+    assert!(status.simulation.is_some());
+
+    let scenes = sim_client
+        .list_scenes(authorized(
+            pb::ListScenesRequest {},
+            &gateway.key,
+            viewer_claims(),
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(scenes.scenes.len(), 1);
+
+    let viewer_hub = sim_client
+        .get_hub_config(authorized(
+            pb::GetHubConfigRequest {},
+            &gateway.key,
+            viewer_claims(),
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(viewer_hub.origin, "https://hub.test.liyanlabs.com");
+    assert!(!viewer_hub.writable);
+
+    let builtin_room = sim_client
+        .resolve_scene_room(authorized(
+            pb::ResolveSceneRoomRequest {
+                room: crate::simulation_plane::DEFAULT_BUILTIN_ROOM_REF.into(),
+            },
+            &gateway.key,
+            viewer_claims(),
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(builtin_room.layout_json.contains("front"));
+
+    let uncached_room_ref = format!(
+        "hub.test.liyanlabs.com/opensdl/uncached-room:1.0.0@sha256:{}",
+        "b".repeat(64)
+    );
+    assert_eq!(
+        sim_client
+            .resolve_scene_room(authorized(
+                pb::ResolveSceneRoomRequest {
+                    room: uncached_room_ref,
+                },
+                &gateway.key,
+                viewer_claims(),
+            ))
+            .await
+            .unwrap_err()
+            .code(),
+        Code::PermissionDenied
+    );
+
+    assert_eq!(
+        sim_client
+            .create_scene(authorized(
+                pb::CreateSceneRequest {
+                    name: "Denied".into(),
+                    description: String::new(),
+                    room: String::new(),
+                    clone_from_scene_id: None,
+                },
+                &gateway.key,
+                viewer_claims(),
+            ))
+            .await
+            .unwrap_err()
+            .code(),
+        Code::PermissionDenied
+    );
+    assert_eq!(
+        sim_client
+            .start_simulation(authorized(
+                pb::StartSimulationRequest { scene_id: None },
+                &gateway.key,
+                viewer_claims(),
+            ))
+            .await
+            .unwrap_err()
+            .code(),
+        Code::PermissionDenied
+    );
+    assert_eq!(
+        sim_client
+            .update_hub_config(authorized(
+                pb::UpdateHubConfigRequest {
+                    origin: Some("https://hub.liyanlabs.com".into()),
+                },
+                &gateway.key,
+                viewer_claims(),
+            ))
+            .await
+            .unwrap_err()
+            .code(),
+        Code::PermissionDenied
+    );
+
+    let mut json_chunk = serde_json::to_vec(&json!({
+        "asset": { "version": "2.0" },
+        "scene": 0,
+        "scenes": [{ "extras": { "laboratory": { "benches": [{ "id": "b0", "center": [0, 0.86, 0], "size": [1.5, 0.8], "surfaceY": 0.86 }] } } }]
+    }))
+    .unwrap();
+    while !json_chunk.len().is_multiple_of(4) {
+        json_chunk.push(b' ');
+    }
+    let total_len = 20 + json_chunk.len();
+    let mut glb_bytes = Vec::with_capacity(total_len);
+    glb_bytes.extend_from_slice(b"glTF");
+    glb_bytes.extend_from_slice(&2_u32.to_le_bytes());
+    glb_bytes.extend_from_slice(&(total_len as u32).to_le_bytes());
+    glb_bytes.extend_from_slice(&(json_chunk.len() as u32).to_le_bytes());
+    glb_bytes.extend_from_slice(b"JSON");
+    glb_bytes.extend_from_slice(&json_chunk);
+    let blobs_dir = gateway.state_dir.join("assets/blobs/sha256");
+    std::fs::create_dir_all(&blobs_dir).unwrap();
+    let preview_hash = format!("{:x}", Sha256::digest(&glb_bytes));
+    let preview_digest = format!("sha256:{preview_hash}");
+    std::fs::write(blobs_dir.join(&preview_hash), &glb_bytes).unwrap();
+    let manifest_bytes = serde_json::to_vec(&json!({
+        "layers": [{
+            "mediaType": "model/gltf-binary",
+            "digest": preview_digest
+        }]
+    }))
+    .unwrap();
+    let manifest_hash = format!("{:x}", Sha256::digest(&manifest_bytes));
+    let manifest_digest = format!("sha256:{manifest_hash}");
+    std::fs::write(blobs_dir.join(&manifest_hash), &manifest_bytes).unwrap();
+    let cached_room_ref =
+        format!("hub.test.liyanlabs.com/opensdl/cached-room:1.0.0@{manifest_digest}");
+
+    let created = sim_client
+        .create_scene(authorized(
+            pb::CreateSceneRequest {
+                name: "Operator Archive".into(),
+                description: String::new(),
+                room: cached_room_ref.clone(),
+                clone_from_scene_id: None,
+            },
+            &gateway.key,
+            operator_claims(),
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    let viewer_cached_room = sim_client
+        .resolve_scene_room(authorized(
+            pb::ResolveSceneRoomRequest {
+                room: cached_room_ref,
+            },
+            &gateway.key,
+            viewer_claims(),
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(viewer_cached_room.manifest_digest, manifest_digest);
+    assert!(viewer_cached_room.layout_json.contains("b0"));
+
+    let started = sim_client
+        .start_simulation(authorized(
+            pb::StartSimulationRequest {
+                scene_id: Some(created.id.clone()),
+            },
+            &gateway.key,
+            operator_claims(),
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(started.state, pb::simulation_status::State::Running as i32);
+    let mut operator_stream = sim_client
+        .stream_simulation_events(authorized(
+            pb::StreamEventsRequest { kinds: vec![] },
+            &gateway.key,
+            operator_claims(),
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    sim_client
+        .stop_simulation(authorized(
+            pb::StopSimulationRequest {},
+            &gateway.key,
+            operator_claims(),
+        ))
+        .await
+        .unwrap();
+    let operator_hub = sim_client
+        .get_hub_config(authorized(
+            pb::GetHubConfigRequest {},
+            &gateway.key,
+            operator_claims(),
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(!operator_hub.writable);
+    assert_eq!(
+        sim_client
+            .update_hub_config(authorized(
+                pb::UpdateHubConfigRequest {
+                    origin: Some("https://hub.liyanlabs.com".into()),
+                },
+                &gateway.key,
+                operator_claims(),
+            ))
+            .await
+            .unwrap_err()
+            .code(),
+        Code::PermissionDenied
+    );
+
+    gateway.revoke(OPERATOR).await.unwrap();
+    let revoked_event = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            match operator_stream.next().await {
+                Some(Ok(_)) => continue,
+                Some(Err(status)) => break status,
+                None => panic!("stream ended without permission error"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(revoked_event.code(), Code::Unauthenticated);
+    assert_eq!(
+        revoked_event.metadata().get("opensdl-auth-error").unwrap(),
+        "account_mismatch"
+    );
+    assert_eq!(
+        sim_client
+            .create_scene(authorized(
+                pb::CreateSceneRequest {
+                    name: "After Revoke".into(),
+                    description: String::new(),
+                    room: String::new(),
+                    clone_from_scene_id: None,
+                },
+                &gateway.key,
+                operator_claims(),
+            ))
+            .await
+            .unwrap_err()
+            .code(),
+        Code::Unauthenticated
+    );
+
+    let admin_hub = sim_client
+        .get_hub_config(authorized(
+            pb::GetHubConfigRequest {},
+            &gateway.key,
+            admin_claims(),
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(admin_hub.writable);
+    let updated_hub = sim_client
+        .update_hub_config(authorized(
+            pb::UpdateHubConfigRequest {
+                origin: Some("https://hub.liyanlabs.com".into()),
+            },
+            &gateway.key,
+            admin_claims(),
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(updated_hub.origin, "https://hub.liyanlabs.com");
+    assert!(updated_hub.customized);
+    let reset_hub = sim_client
+        .update_hub_config(authorized(
+            pb::UpdateHubConfigRequest { origin: None },
+            &gateway.key,
+            admin_claims(),
+        ))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(reset_hub.origin, "https://hub.test.liyanlabs.com");
+    assert!(!reset_hub.customized);
 }

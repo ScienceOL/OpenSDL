@@ -56,6 +56,10 @@ impl AssetReference {
         self.inner.digest()
     }
 
+    pub fn canonical_bare(&self) -> String {
+        self.inner.to_string()
+    }
+
     pub(crate) fn as_oci(&self) -> &Reference {
         &self.inner
     }
@@ -67,7 +71,8 @@ impl fmt::Display for AssetReference {
     }
 }
 
-fn has_explicit_registry(value: &str) -> bool {
+pub fn has_explicit_registry(value: &str) -> bool {
+    let value = value.strip_prefix("oci://").unwrap_or(value);
     let Some((registry, repository)) = value.split_once('/') else {
         return false;
     };
@@ -84,7 +89,7 @@ fn has_explicit_tag_or_digest(value: &str) -> bool {
         .is_some_and(|(_, final_component)| final_component.contains(':'))
 }
 
-pub(crate) fn validate_digest(digest: &str) -> Result<&str, AssetError> {
+pub fn validate_digest(digest: &str) -> Result<&str, AssetError> {
     digest
         .strip_prefix("sha256:")
         .filter(|hash| {
@@ -94,4 +99,25 @@ pub(crate) fn validate_digest(digest: &str) -> Result<&str, AssetError> {
                     .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         })
         .ok_or_else(|| AssetError::invalid(format!("invalid sha256 digest: {digest}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_bare_strips_oci_scheme_and_preserves_tag_and_digest() {
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let raw = format!("oci://hub.test.liyanlabs.com/opensdl/room:1.0.0@{digest}");
+        let parsed = AssetReference::parse(&raw).unwrap();
+        assert!(has_explicit_registry(&raw));
+        assert!(has_explicit_registry(&parsed.canonical_bare()));
+        assert!(!has_explicit_registry(&format!(
+            "opensdl/room:1.0.0@{digest}"
+        )));
+        assert_eq!(
+            parsed.canonical_bare(),
+            format!("hub.test.liyanlabs.com/opensdl/room:1.0.0@{digest}")
+        );
+    }
 }

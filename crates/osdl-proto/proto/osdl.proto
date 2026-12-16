@@ -14,9 +14,6 @@ import "google/protobuf/timestamp.proto";
 // ===== Service =====
 
 service Osdl {
-  rpc PrepareScene(PrepareSceneRequest) returns (PrepareSceneResponse);
-  rpc ApplyScene(ApplySceneRequest) returns (ApplySceneResponse);
-
   // Read a bounded snapshot under this server's private snapshot root.
   rpc ReadSnapshot(ReadSnapshotRequest) returns (ReadSnapshotResponse);
 
@@ -60,10 +57,34 @@ service Osdl {
   rpc Shutdown(ShutdownRequest) returns (ShutdownResponse);
 }
 
-message PrepareSceneRequest { uint64 revision = 1; }
-message PrepareSceneResponse { string ticket = 1; }
-message ApplySceneRequest { string ticket = 1; }
-message ApplySceneResponse {}
+service Simulation {
+  // Scene archives (N archives per lab instance, 1 active).
+  rpc ListScenes(ListScenesRequest) returns (ListScenesResponse);
+  rpc GetScene(GetSceneRequest) returns (SceneView);
+  rpc CreateScene(CreateSceneRequest) returns (SceneArchive);
+  rpc UpdateScene(UpdateSceneRequest) returns (SceneView);
+  rpc DeleteScene(DeleteSceneRequest) returns (DeleteSceneResponse);
+  rpc SelectScene(SelectSceneRequest) returns (SimulationStatus);
+
+  // Single-active simulation engine lifecycle.
+  rpc GetSimulationStatus(GetSimulationStatusRequest) returns (SimulationStatus);
+  rpc StartSimulation(StartSimulationRequest) returns (SimulationStatus);
+  rpc StopSimulation(StopSimulationRequest) returns (SimulationStatus);
+  rpc ResetSimulation(ResetSimulationRequest) returns (SimulationStatus);
+
+  // Isolated simulation plane operations.
+  rpc ListSimulationDevices(ListDevicesRequest) returns (ListDevicesResponse);
+  rpc GetSimulationDevice(GetDeviceRequest) returns (Device);
+  rpc SendSimulationCommand(SendCommandRequest) returns (CommandResult);
+  rpc StreamSimulationEvents(StreamEventsRequest) returns (stream Event);
+
+  // OpenSDL-owned Hub config and OCI/GLB asset service.
+  rpc GetHubConfig(GetHubConfigRequest) returns (HubConfig);
+  rpc UpdateHubConfig(UpdateHubConfigRequest) returns (HubConfig);
+  rpc SearchHubAssets(SearchHubAssetsRequest) returns (SearchHubAssetsResponse);
+  rpc ResolveSceneRoom(ResolveSceneRoomRequest) returns (ResolveSceneRoomResponse);
+  rpc ReadAssetPreview(ReadAssetPreviewRequest) returns (ReadAssetPreviewResponse);
+}
 
 message PublishMediaRequest {
   string source_id = 1;
@@ -93,6 +114,213 @@ message StatusResponse {
   EngineStatus engine = 6;
   google.protobuf.Timestamp started_at = 7;
   LabProfile laboratory = 8;
+  LabCapabilities capabilities = 9;
+  SimulationStatus simulation = 10;
+}
+
+message LabCapabilities {
+  bool has_physical = 1;
+  bool has_simulation = 2;
+}
+
+// ===== Simulation Plane & Hub Assets =====
+
+message SimulationStatus {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STOPPED = 1;
+    STARTING = 2;
+    RUNNING = 3;
+    ERROR = 4;
+  }
+  State state = 1;
+  string active_scene_id = 2;
+  string running_scene_id = 3;
+  uint64 scene_revision = 4;
+  uint32 device_count = 5;
+  string error_message = 6;
+}
+
+message Vec3 {
+  double x = 1;
+  double y = 2;
+  double z = 3;
+}
+
+message SceneInstrument {
+  string id = 1;
+  string asset = 2;
+  string version = 3;
+  // Local position [x, y, z] in meters.
+  Vec3 position = 4;
+  // Local Euler rotation [x, y, z] in radians.
+  Vec3 rotation = 5;
+  optional string parent = 6;
+}
+
+message SceneArchiveSummary {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  string room = 4;
+  uint32 instrument_count = 5;
+  uint64 revision = 6;
+  int64 created_at_unix = 7;
+  int64 updated_at_unix = 8;
+}
+
+message SceneArchive {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  string room = 4;
+  repeated SceneInstrument instruments = 5;
+  uint64 revision = 6;
+  int64 created_at_unix = 7;
+  int64 updated_at_unix = 8;
+}
+
+message ListScenesRequest {}
+
+message ListScenesResponse {
+  string active_scene_id = 1;
+  repeated SceneArchiveSummary scenes = 2;
+}
+
+message GetSceneRequest {
+  optional string scene_id = 1;
+}
+
+message SceneView {
+  SceneArchive scene = 1;
+  // Map from cached manifest digest ("sha256:...") to its GLB preview blob digest.
+  map<string, string> previews = 2;
+  optional string room_layout_json = 3;
+  SimulationStatus simulation = 4;
+}
+
+message CreateSceneRequest {
+  string name = 1;
+  string description = 2;
+  // Room reference; empty defaults to Studio 516 or the cloned archive's room.
+  string room = 3;
+  optional string clone_from_scene_id = 4;
+}
+
+message SceneInstrumentList {
+  repeated SceneInstrument items = 1;
+}
+
+message ScenePatch {
+  optional string name = 1;
+  optional string description = 2;
+  // Room reference override; omit to keep unchanged, or pass empty string to clear the room.
+  optional string room = 3;
+  optional SceneInstrumentList instruments = 4;
+}
+
+message UpdateSceneRequest {
+  optional string scene_id = 1;
+  uint64 expected_revision = 2;
+  oneof change {
+    ScenePatch patch = 3;
+    uint64 restore_revision = 4;
+  }
+}
+
+message DeleteSceneRequest {
+  string scene_id = 1;
+}
+
+message DeleteSceneResponse {}
+
+message SelectSceneRequest {
+  string scene_id = 1;
+}
+
+message GetSimulationStatusRequest {}
+
+message StartSimulationRequest {
+  optional string scene_id = 1;
+}
+
+message StopSimulationRequest {}
+
+message ResetSimulationRequest {}
+
+message GetHubConfigRequest {}
+
+message HubConfig {
+  string origin = 1;
+  string default_origin = 2;
+  bool customized = 3;
+  bool writable = 4;
+}
+
+message UpdateHubConfigRequest {
+  optional string origin = 1;
+}
+
+enum HubAssetType {
+  HUB_ASSET_TYPE_UNSPECIFIED = 0;
+  HUB_ASSET_TYPE_SCENE = 1;
+  HUB_ASSET_TYPE_INSTRUMENT = 2;
+  HUB_ASSET_TYPE_MODEL = 3;
+  HUB_ASSET_TYPE_ALL = 4;
+}
+
+message SearchHubAssetsRequest {
+  HubAssetType asset_type = 1;
+  string query = 2;
+  string cursor = 3;
+  string tag = 4;
+  uint32 limit = 5;
+}
+
+message HubAssetSummary {
+  string namespace = 1;
+  string name = 2;
+  string display_name = 3;
+  string description = 4;
+  string asset_type = 5;
+  string category = 6;
+  string version = 7;
+  string reference = 8;
+  string manifest_digest = 9;
+  string preview_digest = 10;
+  string preview_url = 11;
+  string thumbnail_url = 12;
+  repeated string tags = 13;
+}
+
+message SearchHubAssetsResponse {
+  repeated HubAssetSummary assets = 1;
+  optional string next_cursor = 2;
+}
+
+message ResolveSceneRoomRequest {
+  string room = 1;
+}
+
+message ResolveSceneRoomResponse {
+  string room_ref = 1;
+  string manifest_digest = 2;
+  string preview_digest = 3;
+  string layout_json = 4;
+}
+
+message ReadAssetPreviewRequest {
+  string manifest_digest = 1;
+  string preview_digest = 2;
+  uint64 offset = 3;
+  uint32 max_bytes = 4;
+}
+
+message ReadAssetPreviewResponse {
+  bytes data = 1;
+  uint64 total_size = 2;
+  uint64 next_offset = 3;
+  bool eof = 4;
 }
 
 message LabProfile {
@@ -274,6 +502,7 @@ message Event {
     LaggedEvent lagged = 9;
     SimulationSceneChangedEvent simulation_scene_changed = 10;
     WorkerUnavailableEvent worker_unavailable = 11;
+    SimulationStatusEvent simulation_status = 12;
   }
 }
 
@@ -282,6 +511,10 @@ message DeviceOnlineEvent {
 }
 
 message SimulationSceneChangedEvent { uint64 revision = 1; }
+
+message SimulationStatusEvent {
+  SimulationStatus status = 1;
+}
 
 message DeviceOfflineEvent {
   string device_id = 1;

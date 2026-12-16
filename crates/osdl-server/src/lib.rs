@@ -13,6 +13,7 @@
 
 pub mod account;
 mod account_endpoint;
+mod atomic_file;
 pub mod auth;
 pub mod background;
 pub mod cluster;
@@ -25,6 +26,7 @@ pub mod paths;
 pub mod service;
 pub mod simulation_asset;
 mod simulation_contract;
+pub mod simulation_plane;
 pub mod simulation_validation;
 mod snapshot;
 
@@ -42,7 +44,9 @@ use tokio::{
 
 use cluster::WorkerListener;
 
-pub use account_endpoint::{serve_account_endpoint, MediaRelay};
+pub use account_endpoint::{
+    serve_account_endpoint, serve_account_endpoint_with_shutdown, MediaRelay,
+};
 pub use lockfile::{InstanceRecord, LockfileGuard};
 pub use paths::Paths;
 pub use service::{OsdlService, ServerIdentity};
@@ -81,6 +85,42 @@ impl ListenConfig {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct SimulationPlaneConfig {
+    pub simulation_only: bool,
+    pub default_hub_origin: Option<String>,
+    pub default_channel: Option<String>,
+    pub initial_scene: Option<simulation_plane::SceneArchiveSeed>,
+}
+
+pub fn resolve_default_hub_origin(
+    explicit_origin: Option<&str>,
+    auth: &auth::ListenerAuth,
+    fallback_channel: Option<&str>,
+) -> Result<String, ServeError> {
+    if let Some(raw) = explicit_origin
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return simulation_plane::validate_hub_origin(raw).map_err(|status| {
+            ServeError::SimulationPlane(anyhow::anyhow!(
+                "invalid default hub origin: {}",
+                status.message()
+            ))
+        });
+    }
+    if let auth::ListenerAuth::Account(account) = auth {
+        return Ok(simulation_plane::default_hub_origin_for_channel(
+            &account.verifier.binding().channel,
+        )
+        .to_owned());
+    }
+    Ok(
+        simulation_plane::default_hub_origin_for_channel(fallback_channel.unwrap_or("stable"))
+            .to_owned(),
+    )
+}
+
 /// Configuration for `serve()`.
 #[derive(Debug, Clone)]
 pub struct ServeConfig {
@@ -91,6 +131,7 @@ pub struct ServeConfig {
     /// Where to write the instance lockfile (typically `paths.lock_dir()`).
     pub lock_dir: PathBuf,
     pub auth: auth::ListenerAuth,
+    pub simulation_plane: Option<SimulationPlaneConfig>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -101,6 +142,8 @@ pub enum ServeError {
     Auth(String),
     #[error("laboratory profile: {0:#}")]
     LabProfile(#[source] anyhow::Error),
+    #[error("simulation plane: {0:#}")]
+    SimulationPlane(#[source] anyhow::Error),
     #[error("lockfile error: {0}")]
     Lock(String),
     #[error("io error: {0}")]
@@ -111,6 +154,20 @@ pub enum ServeError {
     ListenerTask(#[from] tokio::task::JoinError),
     #[error("gRPC listener stopped before shutdown")]
     ListenerExited,
+}
+
+#[cfg(unix)]
+struct UnixSocketGuard(PathBuf);
+
+#[cfg(unix)]
+impl Drop for UnixSocketGuard {
+    fn drop(&mut self) {
+        match std::fs::remove_file(&self.0) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => log::warn!("failed to remove UDS file {}: {}", self.0.display(), error),
+        }
+    }
 }
 
 /// Run the gRPC server until the engine is asked to stop, the process
@@ -129,6 +186,11 @@ pub async fn serve_with_worker(
 ) -> Result<(), ServeError> {
     if cfg.listen.is_empty() {
         return Err(ServeError::NoListener);
+    }
+    if worker.is_some() && cfg.simulation_plane.is_some() {
+        return Err(ServeError::SimulationPlane(anyhow::anyhow!(
+            "cluster workers cannot enable the local simulation plane"
+        )));
     }
 
     cfg.auth
@@ -196,15 +258,6 @@ pub async fn serve_with_worker(
         .transpose()
         .map_err(ServeError::LabProfile)?;
 
-    // Now safe to unlink the UDS path (it's stale by definition — no
-    // live server has the lock), then bind. Failures here propagate
-    // naturally; the lockfile guard will clean up on drop.
-    #[cfg(unix)]
-    let unix_listener = effective_socket_path
-        .as_deref()
-        .map(listeners::bind_unix_socket)
-        .transpose()?;
-
     let identity = ServerIdentity {
         instance: cfg.instance.clone(),
         version: SERVER_VERSION.to_string(),
@@ -215,9 +268,54 @@ pub async fn serve_with_worker(
     };
 
     let (stop, stopped) = watch::channel(false);
+    let stop = Arc::new(stop);
     let shutdown = Arc::new(Notify::new());
-    let service = OsdlService::with_shutdown(engine.clone(), identity, shutdown.clone())
-        .with_lab_profile(lab_profile);
+    let (simulation, has_physical) = if let Some(sim_cfg) = cfg.simulation_plane.as_ref() {
+        let dir = engine.data_dir().ok_or_else(|| {
+            ServeError::SimulationPlane(anyhow::anyhow!(
+                "simulation plane requires an engine data directory"
+            ))
+        })?;
+        let default_hub_origin = resolve_default_hub_origin(
+            sim_cfg.default_hub_origin.as_deref(),
+            &cfg.auth,
+            sim_cfg.default_channel.as_deref(),
+        )?;
+        let plane = Arc::new(
+            simulation_plane::SimulationPlane::open(
+                dir,
+                &cfg.instance,
+                &default_hub_origin,
+                stop.clone(),
+            )
+            .map_err(ServeError::SimulationPlane)?,
+        );
+        if let Some(seed) = sim_cfg.initial_scene.clone() {
+            plane
+                .seed_and_start(seed)
+                .await
+                .map_err(|status| ServeError::SimulationPlane(anyhow::anyhow!("{status}")))?;
+        }
+        (Some(plane), !sim_cfg.simulation_only)
+    } else {
+        (None, true)
+    };
+
+    #[cfg(unix)]
+    let (unix_listener, _unix_socket_guard) = match effective_socket_path.as_deref() {
+        Some(path) => (
+            Some(listeners::bind_unix_socket(path)?),
+            Some(UnixSocketGuard(path.to_path_buf())),
+        ),
+        None => (None, None),
+    };
+
+    let mut service = OsdlService::with_shutdown(engine.clone(), identity, shutdown.clone())
+        .with_lab_profile(lab_profile)
+        .with_physical(has_physical);
+    if let Some(plane) = simulation.clone() {
+        service = service.with_simulation_plane(plane);
+    }
 
     let mut joins = JoinSet::new();
 
@@ -282,15 +380,8 @@ pub async fn serve_with_worker(
         joins.spawn(worker.listen(engine.clone(), service, stopped));
     }
     let stopped = supervise_listeners(engine, shutdown, stop, joins).await;
-
-    // Best-effort cleanup of UDS file (Unix only).
-    #[cfg(unix)]
-    if let Some(ref p) = effective_socket_path {
-        match std::fs::remove_file(p) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => log::warn!("failed to remove UDS file {}: {}", p.display(), e),
-        }
+    if let Some(plane) = simulation {
+        plane.shutdown().await;
     }
 
     // _lock drops here, removing the lockfile.
@@ -304,7 +395,7 @@ pub(crate) async fn listener_stopped(mut stopped: watch::Receiver<bool>) {
 pub(crate) async fn supervise_listeners(
     engine: EngineHandle,
     shutdown: Arc<Notify>,
-    stop: watch::Sender<bool>,
+    stop: Arc<watch::Sender<bool>>,
     mut listeners: JoinSet<Result<(), tonic::transport::Error>>,
 ) -> Result<(), ServeError> {
     let mut result = tokio::select! {
@@ -379,6 +470,7 @@ mod shutdown_signal_tests {
             },
             lock_dir: temp.path().join("locks"),
             auth: super::auth::ListenerAuth::Bearer("test".into()),
+            simulation_plane: None,
         };
         tokio::time::timeout(
             std::time::Duration::from_secs(2),

@@ -28,5 +28,5 @@ pub use media_types::{
 };
 pub use package::{pack_directory, OciDescriptor, PackageDescriptor};
 pub use paths::ValidatedPaths;
-pub use reference::AssetReference;
+pub use reference::{has_explicit_registry, validate_digest, AssetReference};
 pub use registry::{PullResult, PushResult, RegistryClient, RegistryCredentials};

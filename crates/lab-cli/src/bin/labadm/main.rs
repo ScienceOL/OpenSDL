@@ -17,7 +17,7 @@ use lab_cli::runtime::{run_engine, EngineArgs, EngineMode};
 use osdl_proto::cluster::v1::control_plane_server::ControlPlaneServer;
 use osdl_server::account::{AccountAdminEndpoint, AccountAuth};
 use osdl_server::MediaRelay;
-use tokio::{net::TcpListener, signal};
+use tokio::{net::TcpListener, signal, sync::watch, task::JoinSet};
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::transport::Server;
 
@@ -139,17 +139,68 @@ async fn manage(command: Command, path: &Path) -> Result<()> {
                 prepare_account_gateway(config.account_gateway, &control, control_addr.ip())
                     .await?;
             log::info!("control plane listening on {control_addr}");
-            let serving = server
-                .add_service(
-                    ControlPlaneServer::new(control)
-                        .max_encoding_message_size(control::INVENTORY_RESPONSE_LIMIT),
-                )
-                .serve_with_incoming(TcpListenerStream::new(listener));
-            tokio::select! {
-                result = serving => result?,
-                result = run_account_gateway(gateway) => result?,
-                result = signal::ctrl_c() => result?,
+            let (stop_tx, stop_rx) = watch::channel(false);
+            let mut tasks: JoinSet<Result<()>> = JoinSet::new();
+            let control_stop = stop_rx.clone();
+            tasks.spawn(async move {
+                server
+                    .add_service(
+                        ControlPlaneServer::new(control)
+                            .max_encoding_message_size(control::INVENTORY_RESPONSE_LIMIT),
+                    )
+                    .serve_with_incoming_shutdown(
+                        TcpListenerStream::new(listener),
+                        wait_for_shutdown(control_stop),
+                    )
+                    .await
+                    .map_err(anyhow::Error::from)
+            });
+            if let Some(AccountGateway {
+                listener,
+                account,
+                administration,
+                profile_dir,
+                gateway,
+                media_relay,
+            }) = gateway
+            {
+                log::info!("account gateway listening on {}", listener.local_addr()?);
+                let account_stop = stop_rx.clone();
+                tasks.spawn(async move {
+                    osdl_server::serve_account_endpoint_with_shutdown(
+                        listener,
+                        account,
+                        gateway,
+                        media_relay,
+                        &profile_dir,
+                        wait_for_shutdown(account_stop),
+                    )
+                    .await
+                    .context("serve account gateway")
+                });
+                let admin_stop = stop_rx.clone();
+                tasks.spawn(async move {
+                    administration
+                        .serve_with_shutdown(wait_for_shutdown(admin_stop))
+                        .await
+                        .context("serve local gateway administration")
+                });
             }
+            let mut result: Result<()> = tokio::select! {
+                joined = tasks.join_next() => match joined {
+                    Some(outcome) => outcome.context("server task")?,
+                    None => Ok(()),
+                },
+                _ = wait_for_console_signal(signal::ctrl_c()) => Ok(()),
+            };
+            stop_tx.send_replace(true);
+            while let Some(joined) = tasks.join_next().await {
+                let finished = joined.context("server shutdown")?;
+                if result.is_ok() {
+                    result = finished;
+                }
+            }
+            result?;
         }
         Command::Join(_) | Command::Operator(_) => unreachable!("handled by main"),
     }
@@ -207,21 +258,13 @@ async fn prepare_account_gateway(
     }))
 }
 
-async fn run_account_gateway(gateway: Option<AccountGateway>) -> Result<()> {
-    let Some(AccountGateway {
-        listener,
-        account,
-        administration,
-        profile_dir,
-        gateway,
-        media_relay,
-    }) = gateway
-    else {
-        return std::future::pending().await;
-    };
-    log::info!("account gateway listening on {}", listener.local_addr()?);
-    tokio::select! {
-        result = osdl_server::serve_account_endpoint(listener, account, gateway, media_relay, &profile_dir) => result.context("serve account gateway"),
-        result = administration.serve() => result.context("serve local gateway administration"),
+async fn wait_for_shutdown(mut stopped: watch::Receiver<bool>) {
+    let _ = stopped.wait_for(|value| *value).await;
+}
+
+async fn wait_for_console_signal(signal: impl std::future::Future<Output = std::io::Result<()>>) {
+    if let Err(error) = signal.await {
+        log::warn!("console signal handler unavailable; waiting for shutdown: {error}");
+        std::future::pending::<()>().await;
     }
 }

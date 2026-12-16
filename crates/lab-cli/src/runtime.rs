@@ -43,15 +43,112 @@ pub struct EngineArgs {
     /// devices, so local development does not require hardware.
     #[arg(long, env = "OSDL_SIMULATION")]
     pub simulation: bool,
+    /// Serve only the simulation plane without starting any physical plane adapters.
+    #[arg(long, env = "OSDL_SIMULATION_ONLY", conflicts_with_all = ["config", "registry", "dongle_port"])]
+    pub simulation_only: bool,
     /// Start a single digest-pinned instrument package.
-    #[arg(long, conflicts_with_all = ["config", "registry", "dongle_port"], requires = "simulation")]
+    #[arg(long, conflicts_with_all = ["config", "registry", "dongle_port"])]
     pub asset: Option<String>,
     /// Runner-owned scene definition, including instance identities and local transforms.
-    #[arg(long, conflicts_with_all = ["asset", "config", "registry", "dongle_port"], requires = "simulation")]
+    #[arg(long, conflicts_with_all = ["asset", "config", "registry", "dongle_port"])]
     pub scene: Option<PathBuf>,
 }
 
 impl EngineArgs {
+    pub fn is_simulation_only(&self) -> bool {
+        self.simulation_only || (self.simulation && self.config.is_none())
+    }
+
+    pub fn validate_for_mode(&self, mode: &EngineMode) -> anyhow::Result<()> {
+        if self.asset.is_some() || self.scene.is_some() {
+            anyhow::ensure!(
+                self.simulation || self.simulation_only,
+                "--asset and --scene require --simulation or --simulation-only"
+            );
+        }
+        match mode {
+            EngineMode::Standalone { .. } => {
+                if self.simulation || self.simulation_only {
+                    anyhow::ensure!(
+                        self.config.is_none()
+                            && self.registry.is_none()
+                            && self.dongle_port.is_none(),
+                        "--simulation and --simulation-only cannot be combined with --config, --registry, or --dongle-port in standalone mode"
+                    );
+                }
+            }
+            EngineMode::WorkPlane { .. } => {
+                anyhow::ensure!(
+                    !self.simulation_only && self.scene.is_none() && self.asset.is_none(),
+                    "--cluster-worker cannot be combined with --simulation-only, --scene, or --asset"
+                );
+                anyhow::ensure!(
+                    self.config.is_some() || self.simulation,
+                    "work-plane nodes require --config or --simulation"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub fn build_initial_scene_seed(
+        &self,
+    ) -> anyhow::Result<Option<osdl_server::simulation_plane::SceneArchiveSeed>> {
+        use osdl_proto::v1 as pb;
+        use osdl_server::simulation_plane::{
+            assets::DEFAULT_BUILTIN_ROOM_REF, InitialSceneSource, SceneArchiveSeed,
+        };
+
+        if let Some(path) = &self.scene {
+            let scene = osdl_server::simulation_asset::SceneDefinition::read(path)?;
+            let room = if scene.room.trim().is_empty() {
+                DEFAULT_BUILTIN_ROOM_REF.to_owned()
+            } else {
+                scene.room
+            };
+            let instruments = scene
+                .instruments
+                .into_iter()
+                .map(|item| pb::SceneInstrument {
+                    id: item.id,
+                    asset: item.asset,
+                    version: item.version,
+                    position: Some(pb::Vec3 {
+                        x: item.position[0],
+                        y: item.position[1],
+                        z: item.position[2],
+                    }),
+                    rotation: Some(pb::Vec3 {
+                        x: item.rotation[0],
+                        y: item.rotation[1],
+                        z: item.rotation[2],
+                    }),
+                    parent: item.parent,
+                })
+                .collect();
+            return Ok(Some(SceneArchiveSeed {
+                source: InitialSceneSource::Archive {
+                    name: scene.name,
+                    description: String::new(),
+                    room,
+                    instruments,
+                },
+                auto_start: true,
+            }));
+        }
+        if let Some(raw_asset) = &self.asset {
+            let reference = raw_asset.trim();
+            anyhow::ensure!(!reference.is_empty(), "--asset must not be empty");
+            return Ok(Some(SceneArchiveSeed {
+                source: InitialSceneSource::Asset {
+                    reference: reference.to_owned(),
+                },
+                auto_start: true,
+            }));
+        }
+        Ok(None)
+    }
+
     pub fn expand_paths(&mut self) {
         fn expand_pathbuf(p: &Path) -> PathBuf {
             PathBuf::from(path_expand::expand_vars(&p.to_string_lossy()))
@@ -64,6 +161,9 @@ impl EngineArgs {
         }
         if let Some(p) = self.data_dir.as_deref() {
             self.data_dir = Some(expand_pathbuf(p));
+        }
+        if let Some(path) = self.scene.as_deref() {
+            self.scene = Some(expand_pathbuf(path));
         }
         if let Some(s) = self.dongle_port.as_deref() {
             // Dongle port is a path on Unix (`/dev/cu.*`) and a name
@@ -124,18 +224,7 @@ where
         osdl_auth::valid_instance_name(instance),
         "invalid engine instance name"
     );
-    if matches!(mode, EngineMode::WorkPlane { .. }) {
-        anyhow::ensure!(
-            args.config.is_some() || args.simulation,
-            "work-plane nodes require --config or --simulation"
-        );
-    }
-    let mut config = build_config(&args)?;
-    let broker_addr = config
-        .mqtt
-        .as_ref()
-        .map(|mqtt| mode.broker_addr(mqtt))
-        .transpose()?;
+    args.validate_for_mode(&mode)?;
     let data_dir = args.data_dir.as_ref().unwrap_or(&default_data_dir);
     std::fs::create_dir_all(data_dir)
         .with_context(|| format!("create data dir {}", data_dir.display()))?;
@@ -148,35 +237,24 @@ where
     lock.try_lock()
         .with_context(|| format!("lock engine {}", lock_path.display()))?;
 
-    let _asset_directory;
-    if args.asset.is_some() || args.scene.is_some() {
-        use opensdl_assets::{AssetCache, AssetReference};
-        let cache = AssetCache::open(data_dir.join("assets"))?;
-        _asset_directory = tempfile::tempdir_in(data_dir)?;
-        config.simulation = Some(match &args.scene {
-            Some(path) => {
-                let scene = osdl_server::simulation_asset::SceneDefinition::read(path)?;
-                let mut world = osdl_server::simulation_asset::compose(
-                    &cache,
-                    &scene.instruments,
-                    _asset_directory.path(),
-                    instance,
-                )?;
-                world.scene_revision = scene.revision;
-                world
-            }
-            None => {
-                let reference =
-                    AssetReference::parse(args.asset.as_deref().context("missing asset")?)?;
-                crate::assets::acquire(&cache, vec![reference.clone()]).await?;
-                osdl_server::simulation_asset::prepare(
-                    &cache,
-                    reference.digest().context("missing digest")?,
-                    &_asset_directory.path().join("instrument"),
-                )?
-            }
-        });
-    }
+    let standalone_simulation_only =
+        matches!(mode, EngineMode::Standalone { .. }) && args.is_simulation_only();
+    let mut config = if standalone_simulation_only {
+        OsdlConfig {
+            mqtt: None,
+            adapters: Vec::new(),
+            simulation: None,
+            ..Default::default()
+        }
+    } else {
+        build_config(&args, &mode)?
+    };
+    let broker_addr = config
+        .mqtt
+        .as_ref()
+        .map(|mqtt| mode.broker_addr(mqtt))
+        .transpose()?;
+
     config.data_dir = Some(data_dir.clone());
 
     // Start broker + mDNS only when MQTT is enabled in the config.
@@ -193,16 +271,19 @@ where
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 
-    let db_path = data_dir.join(format!("{instance}.db"));
-    let store = EventStore::open(&db_path)
-        .map_err(|e| anyhow!("event store {}: {}", db_path.display(), e))?;
-
-    let adapters: Vec<Box<dyn osdl_core::adapter::ProtocolAdapter>> = vec![
-        Box::new(UniLabOsAdapter::new(DriverRegistry::with_builtins())),
-        Box::new(OnvifAdapter::new()),
-        Box::new(SimulationAdapter::new()),
-    ];
-    let mut engine = OsdlEngine::new(config, adapters).with_store(store);
+    let mut engine = if standalone_simulation_only {
+        OsdlEngine::new(config, Vec::new())
+    } else {
+        let db_path = data_dir.join(format!("{instance}.db"));
+        let store = EventStore::open(&db_path)
+            .map_err(|e| anyhow!("event store {}: {}", db_path.display(), e))?;
+        let adapters: Vec<Box<dyn osdl_core::adapter::ProtocolAdapter>> = vec![
+            Box::new(UniLabOsAdapter::new(DriverRegistry::with_builtins())),
+            Box::new(OnvifAdapter::new()),
+            Box::new(SimulationAdapter::new()),
+        ];
+        OsdlEngine::new(config, adapters).with_store(store)
+    };
     let handle = engine.handle();
 
     // Engine runs in a dedicated task. We stop it explicitly after the
@@ -230,7 +311,8 @@ where
     }
 }
 
-fn build_config(args: &EngineArgs) -> anyhow::Result<OsdlConfig> {
+fn build_config(args: &EngineArgs, mode: &EngineMode) -> anyhow::Result<OsdlConfig> {
+    let work_plane_simulation = matches!(mode, EngineMode::WorkPlane { .. }) && args.simulation;
     // Recipe-relative path resolution requires a stable base. Pick the
     // YAML's parent dir when a config was loaded — that's the only
     // reference point that travels with the file across machines (CWD
@@ -253,12 +335,12 @@ fn build_config(args: &EngineArgs) -> anyhow::Result<OsdlConfig> {
         // physical registry or broker just because no recipe was supplied.
         let dir = std::env::current_dir().context("read current dir")?;
         let cfg = OsdlConfig {
-            mqtt: if args.simulation {
+            mqtt: if work_plane_simulation {
                 None
             } else {
                 Some(MqttConfig::default())
             },
-            adapters: if args.simulation {
+            adapters: if work_plane_simulation {
                 Vec::new()
             } else {
                 vec![AdapterConfig {
@@ -292,7 +374,7 @@ fn build_config(args: &EngineArgs) -> anyhow::Result<OsdlConfig> {
                 a.registry_path = Some(reg_str.clone());
             }
         }
-    } else if !args.simulation {
+    } else if !work_plane_simulation {
         // Final fallback for adapters with no registry configured — pick
         // the registry that ships next to the config file. With a config
         // file, that's `<config_dir>/registry/unilabos`; without one,
@@ -311,7 +393,7 @@ fn build_config(args: &EngineArgs) -> anyhow::Result<OsdlConfig> {
             // authoritative answer for "which serial device is plugged in
             // *right now*", and shipping multiple at once would just
             // confuse the engine.
-            if args.simulation {
+            if work_plane_simulation {
                 log::warn!("--simulation ignores --dongle-port; no physical hardware is started");
             } else {
                 cfg.espnow_dongles = vec![EspNowDongleConfig {
@@ -322,7 +404,7 @@ fn build_config(args: &EngineArgs) -> anyhow::Result<OsdlConfig> {
         }
     }
 
-    if args.simulation {
+    if work_plane_simulation {
         // Preserve a world declared by the recipe. The flag is an enablement
         // shortcut, not a request to discard the user's device definitions.
         if cfg.simulation.is_none() {
@@ -393,6 +475,7 @@ mod tests {
             dongle_port: None,
             dongle_baud: 115_200,
             simulation,
+            simulation_only: false,
             asset: None,
             scene: None,
         }
@@ -416,7 +499,10 @@ mod tests {
 
     #[test]
     fn simulation_without_recipe_has_no_physical_defaults() {
-        let config = build_config(&args(true, None)).expect("simulation config");
+        let mode = EngineMode::WorkPlane {
+            advertise_mqtt: false,
+        };
+        let config = build_config(&args(true, None), &mode).expect("simulation config");
 
         assert!(config.mqtt.is_none());
         assert!(config.adapters.is_empty());
@@ -440,13 +526,23 @@ mod tests {
         )
         .unwrap();
 
-        let physical = build_config(&args(false, Some(path.clone()))).unwrap();
+        let standalone = EngineMode::Standalone {
+            advertise_mqtt: false,
+        };
+        let work_plane = EngineMode::WorkPlane {
+            advertise_mqtt: false,
+        };
+        let physical = build_config(&args(false, Some(path.clone())), &standalone).unwrap();
         assert_eq!(
             physical.qx96m_instruments[0].key_file,
             directory.path().join("private/qx96m.key")
         );
-        let simulation = build_config(&args(true, Some(path))).unwrap();
-        assert!(simulation.qx96m_instruments.is_empty());
+        assert!(args(true, Some(path.clone()))
+            .validate_for_mode(&standalone)
+            .is_err());
+
+        let work_plane_sim = build_config(&args(true, Some(path)), &work_plane).unwrap();
+        assert!(work_plane_sim.qx96m_instruments.is_empty());
     }
 
     #[test]
@@ -456,12 +552,47 @@ mod tests {
         std::fs::write(&path, "mqtt: null\nsimulation:\n  world_id: custom-world\n")
             .expect("write simulation recipe");
 
-        let config = build_config(&args(true, Some(path.clone()))).expect("recipe config");
+        let mode = EngineMode::WorkPlane {
+            advertise_mqtt: false,
+        };
+        let config = build_config(&args(true, Some(path.clone())), &mode).expect("recipe config");
         let _ = std::fs::remove_file(path);
 
         assert_eq!(
             config.simulation.expect("recipe simulation world").world_id,
             "custom-world"
         );
+    }
+
+    #[test]
+    fn simulation_only_mode_and_asset_scene_validation() {
+        let standalone = EngineMode::Standalone {
+            advertise_mqtt: false,
+        };
+        let work_plane = EngineMode::WorkPlane {
+            advertise_mqtt: false,
+        };
+        let mut sim_only = args(false, None);
+        sim_only.simulation_only = true;
+        assert!(sim_only.is_simulation_only());
+        assert!(sim_only.validate_for_mode(&standalone).is_ok());
+        assert!(sim_only.validate_for_mode(&work_plane).is_err());
+
+        let mut asset_without_sim = args(false, None);
+        asset_without_sim.asset = Some("hub.liyanlabs.com/opensdl/test@sha256:0".into());
+        assert!(asset_without_sim.validate_for_mode(&standalone).is_err());
+
+        asset_without_sim.simulation_only = true;
+        assert!(asset_without_sim.validate_for_mode(&standalone).is_ok());
+
+        let mut sim_with_dongle = args(true, None);
+        sim_with_dongle.dongle_port = Some("COM3".into());
+        assert!(sim_with_dongle.validate_for_mode(&standalone).is_err());
+
+        let mut sim_with_config = args(true, Some(PathBuf::from("recipe.yaml")));
+        assert!(sim_with_config.validate_for_mode(&standalone).is_err());
+        sim_with_config.simulation = false;
+        sim_with_config.simulation_only = true;
+        assert!(sim_with_config.validate_for_mode(&standalone).is_err());
     }
 }

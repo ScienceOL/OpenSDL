@@ -10,8 +10,8 @@ use osdl_core::media::{MediaEndpoint as CoreMediaEndpoint, Protocol as CoreProto
 use osdl_core::model_asset::{apply_model_properties, default_model_for_device};
 use osdl_core::protocol::{
     ActionSchema as CoreActionSchema, CommandResult as CoreCommandResult,
-    CommandStatus as CoreCommandStatus, Device as CoreDevice, DeviceStatus as CoreDeviceStatus,
-    Node as CoreNode,
+    CommandStatus as CoreCommandStatus, Device as CoreDevice, DeviceCommand,
+    DeviceStatus as CoreDeviceStatus, Node as CoreNode,
 };
 use osdl_core::{OsdlEvent as CoreEvent, OsdlStatus as CoreStatus};
 use osdl_proto::v1 as pb;
@@ -73,6 +73,44 @@ pub fn device_to_pb(d: &CoreDevice) -> pb::Device {
         properties_timestamp_ms: d.properties_timestamp_ms,
         actions: d.actions.iter().map(action_to_pb).collect(),
         role: d.role.clone(),
+    }
+}
+
+pub fn filter_devices(
+    devices: Vec<CoreDevice>,
+    filter: &pb::ListDevicesRequest,
+) -> Vec<pb::Device> {
+    devices
+        .into_iter()
+        .filter(|device| {
+            filter
+                .adapter
+                .as_deref()
+                .is_none_or(|adapter| device.adapter == adapter)
+                && filter
+                    .device_type
+                    .as_deref()
+                    .is_none_or(|device_type| device.device_type == device_type)
+                && filter
+                    .role
+                    .as_deref()
+                    .is_none_or(|role| device.role.as_deref() == Some(role))
+        })
+        .map(|device| device_to_pb(&device))
+        .collect()
+}
+
+pub fn pb_to_device_command(payload: pb::SendCommandRequest) -> DeviceCommand {
+    let params = payload
+        .params
+        .as_ref()
+        .map(|value| serde_json::Value::Object(struct_to_json_map(value)))
+        .unwrap_or(serde_json::Value::Null);
+    DeviceCommand {
+        command_id: payload.command_id,
+        device_id: payload.device_id,
+        action: payload.action,
+        params,
     }
 }
 

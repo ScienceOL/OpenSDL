@@ -92,15 +92,19 @@ fn hub_instruments_form_one_valid_world_with_distinct_devices_and_pinned_models(
 }
 
 #[tokio::test]
-async fn rejected_composition_preserves_live_world_and_prepared_edits_apply_once() {
+async fn rejected_composition_transitions_simulation_to_error_and_recovers_after_edit() {
     use osdl_core::config::OsdlConfig;
-    use osdl_proto::v1::{osdl_server::Osdl, ApplySceneRequest, PrepareSceneRequest};
-    use osdl_server::{
-        simulation_asset::{compose, SceneDefinition},
-        OsdlService, ServerIdentity,
+    use osdl_proto::v1::{
+        simulation_server::Simulation, simulation_status, update_scene_request, GetSceneRequest,
+        ListDevicesRequest, SceneInstrument as PbSceneInstrument, SceneInstrumentList, ScenePatch,
+        StartSimulationRequest, StopSimulationRequest, UpdateSceneRequest, Vec3,
     };
+    use osdl_server::authorization::Authorizer;
+    use osdl_server::simulation_plane::{SimulationPlane, SimulationService};
     use serde_json::json;
     use std::fs;
+    use std::sync::Arc;
+    use tokio::sync::watch;
     use tonic::{Code, Request};
 
     let data = tempfile::tempdir().unwrap();
@@ -126,27 +130,25 @@ async fn rejected_composition_preserves_live_world_and_prepared_edits_apply_once
     definition["samples"][0]["mass_kg"] = json!(0.05);
     fs::write(config, serde_json::to_vec(&definition).unwrap()).unwrap();
     let other = import(&variant, "layout-2");
-    let instrument = |id: &str, digest: &str| {
-        json!({
-            "id":id, "asset":format!("hub.liyanlabs.com/opensdl/analytical-balance@{digest}"),
-            "version":"1.2.0", "position":[0,0,0], "rotation":[0,0,0]
-        })
+    let instrument = |id: &str, digest: &str| PbSceneInstrument {
+        id: id.into(),
+        asset: format!("hub.liyanlabs.com/opensdl/analytical-balance@{digest}"),
+        version: "1.2.0".into(),
+        position: Some(Vec3 {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        }),
+        rotation: Some(Vec3 {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        }),
+        parent: None,
     };
-    let first = instrument("balance", &digest);
-    let stage = |items: serde_json::Value| {
-        let path = data.path().join("scene-2.json");
-        fs::write(
-            &path,
-            json!({"name":"Bench","instruments":items}).to_string(),
-        )
-        .unwrap();
-        SceneDefinition::read(&path).unwrap()
-    };
-    let layouts = data.path().join("world");
-    let simulation = compose(&cache, &stage(json!([first])).instruments, &layouts, "lab").unwrap();
     let mut engine = osdl_core::OsdlEngine::new(
         OsdlConfig {
-            simulation: Some(simulation),
+            simulation: None,
             mqtt: None,
             data_dir: Some(data.path().to_owned()),
             ..Default::default()
@@ -155,42 +157,94 @@ async fn rejected_composition_preserves_live_world_and_prepared_edits_apply_once
     );
     let handle = engine.handle();
     let task = tokio::spawn(async move { engine.run().await });
-    tokio::time::timeout(std::time::Duration::from_secs(3), async {
-        while handle.get_device("sim:lab:balance").await.is_none() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
-    let service = OsdlService::new(
-        handle.clone(),
-        ServerIdentity {
-            instance: "lab".into(),
-            version: "test".into(),
-            pid: 1,
-            started_at: Default::default(),
-            socket_path: None,
-            listen_addr: None,
-        },
+    let (shutdown_tx, _shutdown_rx) = watch::channel(false);
+    let plane = Arc::new(
+        SimulationPlane::open(
+            data.path(),
+            "lab",
+            "https://hub.liyanlabs.com",
+            Arc::new(shutdown_tx),
+        )
+        .unwrap(),
     );
-    let prepare = || service.prepare_scene(Request::new(PrepareSceneRequest { revision: 2 }));
-    let apply = |ticket: String| service.apply_scene(Request::new(ApplySceneRequest { ticket }));
-    stage(json!([first, instrument("other", &other)]));
-    let err = prepare().await.unwrap_err();
+    let service = SimulationService::new(plane.clone(), Authorizer::ProtectedLocal);
+
+    let initial = service
+        .get_scene(Request::new(GetSceneRequest { scene_id: None }))
+        .await
+        .unwrap()
+        .into_inner()
+        .scene
+        .unwrap();
+    let conflicting = service
+        .update_scene(Request::new(UpdateSceneRequest {
+            scene_id: Some(initial.id.clone()),
+            expected_revision: initial.revision,
+            change: Some(update_scene_request::Change::Patch(ScenePatch {
+                name: None,
+                description: None,
+                room: None,
+                instruments: Some(SceneInstrumentList {
+                    items: vec![instrument("balance", &digest), instrument("other", &other)],
+                }),
+            })),
+        }))
+        .await
+        .unwrap()
+        .into_inner()
+        .scene
+        .unwrap();
+    let err = service
+        .start_simulation(Request::new(StartSimulationRequest { scene_id: None }))
+        .await
+        .unwrap_err();
     assert_eq!(err.code(), Code::FailedPrecondition);
     assert!(
         err.message().contains("conflicting sample fixture"),
         "{err}"
     );
-    assert_eq!(handle.list_devices().await.len(), 1);
-    stage(json!([first, instrument("other", &digest)]));
-    let first_ticket = prepare().await.unwrap().into_inner().ticket;
-    let ticket = prepare().await.unwrap().into_inner().ticket;
-    assert_eq!(apply(first_ticket).await.unwrap_err().code(), Code::Aborted);
-    assert_eq!(handle.list_devices().await.len(), 1);
-    apply(ticket.clone()).await.unwrap();
-    assert_eq!(handle.list_devices().await.len(), 2);
-    assert_eq!(apply(ticket).await.unwrap_err().code(), Code::Aborted);
+    assert_eq!(plane.status().state, simulation_status::State::Error as i32);
+    assert!(plane
+        .status()
+        .error_message
+        .contains("conflicting sample fixture"));
+
+    service
+        .update_scene(Request::new(UpdateSceneRequest {
+            scene_id: Some(conflicting.id),
+            expected_revision: conflicting.revision,
+            change: Some(update_scene_request::Change::Patch(ScenePatch {
+                name: None,
+                description: None,
+                room: None,
+                instruments: Some(SceneInstrumentList {
+                    items: vec![instrument("balance", &digest), instrument("other", &digest)],
+                }),
+            })),
+        }))
+        .await
+        .unwrap();
+    let started = service
+        .start_simulation(Request::new(StartSimulationRequest { scene_id: None }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(started.state, simulation_status::State::Running as i32);
+    assert_eq!(started.device_count, 2);
+    let sim_devices = service
+        .list_simulation_devices(Request::new(ListDevicesRequest::default()))
+        .await
+        .unwrap()
+        .into_inner()
+        .devices;
+    assert_eq!(sim_devices.len(), 2);
+    assert!(handle.list_devices().await.is_empty());
+
+    service
+        .stop_simulation(Request::new(StopSimulationRequest {}))
+        .await
+        .unwrap();
+    plane.shutdown().await;
     handle.request_stop();
     task.await.unwrap();
 }

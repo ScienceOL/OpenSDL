@@ -1,12 +1,13 @@
 //! Server-owned display settings, independent of engine configuration.
 
+use crate::atomic_file;
 use crate::authorization::lease::Resource;
 use anyhow::{ensure, Context};
 use osdl_proto::v1 as pb;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::fs::File;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use tokio::sync::Mutex;
@@ -72,13 +73,7 @@ impl Store {
         let path = dir
             .canonicalize()?
             .join(format!("lab-profile-{:x}.json", Sha256::digest(instance)));
-        let ownership = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path.with_extension("lock"))?;
-        ownership
-            .try_lock()
+        let ownership = atomic_file::acquire_exclusive_lock(&path.with_extension("lock"))
             .context("acquire laboratory profile ownership")?;
         let profile = match File::open(&path) {
             Ok(file) => {
@@ -190,20 +185,8 @@ impl Store {
 
     /// A post-publication directory-flush error cannot undo the replacement.
     fn publish(&self, profile: &Profile) -> anyhow::Result<Option<io::Error>> {
-        let parent = self.path.parent().expect("profile has a parent directory");
-        #[cfg(unix)]
-        let directory = File::open(parent)?;
-        let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-        temp.write_all(&serde_json::to_vec(profile)?)?;
-        #[cfg(unix)]
-        replace(temp, &self.path)?;
-        #[cfg(windows)]
-        osdl_auth::publish_windows_file(temp, &self.path, true)?;
-        #[cfg(unix)]
-        let directory_sync_error = directory.sync_all().err();
-        #[cfg(windows)]
-        let directory_sync_error = None;
-        Ok(directory_sync_error)
+        let bytes = serde_json::to_vec(profile)?;
+        atomic_file::publish_bytes(&self.path, &bytes)
     }
 }
 
@@ -266,11 +249,4 @@ fn hostname() -> io::Result<String> {
         return Err(io::Error::last_os_error());
     }
     Ok(String::from_utf16_lossy(&raw[..len as usize]))
-}
-
-#[cfg(unix)]
-fn replace(temp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
-    temp.as_file().sync_all()?;
-    temp.persist(path).map_err(|error| error.error)?;
-    Ok(())
 }

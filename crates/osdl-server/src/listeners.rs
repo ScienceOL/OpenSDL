@@ -3,6 +3,7 @@ use crate::{
     auth::{bearer_interceptor, ListenerAuth},
     authorization::info::AuthenticationService,
     authorization::Authorizer,
+    simulation_plane::SimulationService,
     OsdlService,
 };
 use osdl_proto::v1 as pb;
@@ -43,7 +44,8 @@ pub(crate) async fn tcp(
         (false, ListenerAuth::PublicKey(a)) => Authorizer::PublicKey(a.clone()),
         _ => Authorizer::Local,
     };
-    let service = pb::osdl_server::OsdlServer::new(service.with_authorizer(authorizer));
+    let simulation_plane = service.simulation_plane().cloned();
+    let service = pb::osdl_server::OsdlServer::new(service.with_authorizer(authorizer.clone()));
     let interceptor = move |req| {
         if let Some(ref token) = token {
             tonic::service::Interceptor::call(&mut bearer_interceptor(token.clone()), req)
@@ -53,6 +55,12 @@ pub(crate) async fn tcp(
     };
     let operations =
         tonic::service::interceptor::InterceptedService::new(service, interceptor.clone());
+    let simulation = simulation_plane.map(|plane| {
+        tonic::service::interceptor::InterceptedService::new(
+            pb::simulation_server::SimulationServer::new(SimulationService::new(plane, authorizer)),
+            interceptor.clone(),
+        )
+    });
     let grants = if local {
         key.clone().map(|auth| {
             tonic::service::interceptor::InterceptedService::new(
@@ -92,6 +100,7 @@ pub(crate) async fn tcp(
                 .max_decoding_message_size(1024),
         )
         .add_service(operations)
+        .add_optional_service(simulation)
         .add_optional_service(pairing)
         .add_optional_service(grants)
         .add_optional_service(memberships)
@@ -120,10 +129,17 @@ pub(crate) async fn unix(
         ),
         _ => None,
     };
+    let simulation = service.simulation_plane().cloned().map(|plane| {
+        pb::simulation_server::SimulationServer::new(SimulationService::new(
+            plane,
+            Authorizer::ProtectedLocal,
+        ))
+    });
     tonic::transport::Server::builder()
         .add_service(pb::osdl_server::OsdlServer::new(
             service.with_authorizer(Authorizer::ProtectedLocal),
         ))
+        .add_optional_service(simulation)
         .add_optional_service(grants)
         .add_optional_service(memberships)
         .serve_with_incoming_shutdown(

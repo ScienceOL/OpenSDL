@@ -398,9 +398,6 @@ impl SimulationConfig {
         if self.engine.trim().is_empty() {
             return Err("simulation engine must not be empty".into());
         }
-        if self.devices.is_empty() {
-            return Err("simulation must define at least one device".into());
-        }
         let mut ids = std::collections::HashSet::new();
         for device in &self.devices {
             if device.id.trim().is_empty() || !ids.insert(&device.id) {

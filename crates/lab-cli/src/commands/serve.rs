@@ -13,7 +13,7 @@ use anyhow::{anyhow, Context};
 use clap::Args;
 use lab_cli::runtime::{run_engine, EngineArgs, EngineMode};
 use osdl_core::path_expand;
-use osdl_server::{paths::Paths, ListenConfig, ServeConfig};
+use osdl_server::{paths::Paths, ListenConfig, ServeConfig, SimulationPlaneConfig};
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
 pub enum AuthMode {
@@ -83,6 +83,35 @@ pub struct ServeArgs {
     pub local_capability: bool,
     #[arg(long, default_value="stable", value_parser=["dev","beta","rc","stable"])]
     pub channel: String,
+    /// Override the default OpenSDL Hub origin for the simulation plane.
+    #[arg(long, env = "OSDL_HUB_ORIGIN")]
+    pub hub_origin: Option<String>,
+}
+
+impl ServeArgs {
+    pub fn validate(&self) -> anyhow::Result<()> {
+        let mode = if self.cluster_worker.is_some() {
+            anyhow::ensure!(
+                self.hub_origin.is_none(),
+                "--cluster-worker cannot be combined with --hub-origin"
+            );
+            EngineMode::WorkPlane {
+                advertise_mqtt: false,
+            }
+        } else {
+            EngineMode::Standalone {
+                advertise_mqtt: false,
+            }
+        };
+        self.engine.validate_for_mode(&mode)?;
+        if let Some(raw) = self.hub_origin.as_deref() {
+            let trimmed = raw.trim();
+            anyhow::ensure!(!trimmed.is_empty(), "--hub-origin must not be empty");
+            osdl_server::simulation_plane::validate_hub_origin(trimmed)
+                .map_err(|status| anyhow!("invalid --hub-origin: {}", status.message()))?;
+        }
+        Ok(())
+    }
 }
 
 /// Synchronous entrypoint called from `main`. Handles `--detach` *before*
@@ -100,6 +129,7 @@ pub fn main_entrypoint(mut args: ServeArgs) -> anyhow::Result<()> {
     // same surface). After expansion the path may still be relative — that
     // case is handled per-mode below.
     expand_env_in_path_args(&mut args);
+    args.validate()?;
 
     // Daemonized children chdir to `/` (standard daemon hygiene — don't
     // pin the user's CWD), so any relative path passed on the command
@@ -170,6 +200,9 @@ fn absolutize_path_args(args: &mut ServeArgs) -> anyhow::Result<()> {
     }
     if let Some(p) = args.engine.registry.as_deref() {
         args.engine.registry = Some(require_existing(p)?);
+    }
+    if let Some(path) = args.engine.scene.as_deref() {
+        args.engine.scene = Some(require_existing(path)?);
     }
     if let Some(p) = args.cluster_worker.as_deref() {
         args.cluster_worker = Some(require_existing(p)?);
@@ -274,6 +307,7 @@ fn resolve_log_path(args: &ServeArgs, paths: &Paths) -> anyhow::Result<PathBuf> 
 }
 
 pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
+    args.validate()?;
     anyhow::ensure!(
         osdl_auth::valid_instance_name(&args.instance),
         "instance must be 1–128 letters, digits, '-' or '_'"
@@ -392,6 +426,22 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
         .as_ref()
         .map_or(args.instance.as_str(), |worker| worker.name())
         .to_owned();
+    let simulation_plane = if worker.is_none() {
+        let simulation_only = args.engine.is_simulation_only();
+        let initial_scene = if simulation_only {
+            args.engine.build_initial_scene_seed()?
+        } else {
+            None
+        };
+        Some(SimulationPlaneConfig {
+            simulation_only,
+            default_hub_origin: args.hub_origin.clone(),
+            default_channel: Some(args.channel.clone()),
+            initial_scene,
+        })
+    } else {
+        None
+    };
     let serve_cfg = ServeConfig {
         instance: args.instance.clone(),
         listen: ListenConfig {
@@ -400,6 +450,7 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<()> {
         },
         lock_dir: paths.lock_dir(),
         auth,
+        simulation_plane,
     };
     run_engine(
         args.engine,

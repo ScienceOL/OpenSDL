@@ -19,3 +19,6 @@ mod stream_tests;
 
 #[cfg(test)]
 mod rbac_tests;
+
+#[cfg(test)]
+mod simulation_rbac_tests;

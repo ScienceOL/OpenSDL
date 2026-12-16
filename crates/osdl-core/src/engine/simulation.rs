@@ -59,6 +59,10 @@ fn simulation_device(
 }
 
 impl EngineHandle {
+    pub async fn is_simulation_running(&self) -> bool {
+        self.simulation_world.read().await.is_some()
+    }
+
     pub async fn apply_simulation_scene(
         &self,
         revision: u64,
@@ -138,6 +142,7 @@ impl OsdlEngine {
         }
         world.start().await;
         *self.handle.simulation_world.write().await = Some(world);
+        self.handle.broadcast_status().await;
         log::info!(
             "Simulation world '{}' started with '{}' backend ({} devices)",
             config.world_id,

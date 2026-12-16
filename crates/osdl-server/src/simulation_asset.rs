@@ -15,6 +15,8 @@ pub struct SceneDefinition {
     pub name: String,
     #[serde(default)]
     pub revision: u64,
+    #[serde(default)]
+    pub room: String,
     pub instruments: Vec<SceneInstrument>,
 }
 
@@ -45,10 +47,11 @@ impl SceneDefinition {
     }
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Debug, Deserialize, serde::Serialize)]
 pub struct SceneInstrument {
     pub id: String,
     pub asset: String,
+    #[serde(default)]
     pub version: String,
     pub position: [f64; 3],
     /// Local XYZ Euler angles in radians, relative to the parent or world.
@@ -194,9 +197,9 @@ pub fn compose(
     )
 }
 
-type Templates = std::collections::HashMap<String, SimulationConfig>;
+pub(crate) type Templates = std::collections::HashMap<String, SimulationConfig>;
 pub type SceneTemplates = std::sync::Arc<std::sync::Mutex<Templates>>;
-fn compose_packages(
+pub(crate) fn compose_packages(
     cache: &AssetCache,
     instruments: &[SceneInstrument],
     destination: &Path,
@@ -204,9 +207,11 @@ fn compose_packages(
     templates: &mut Templates,
 ) -> anyhow::Result<SimulationConfig> {
     templates.retain(|digest, _| {
-        instruments
-            .iter()
-            .any(|i| i.asset.rsplit_once('@').is_some_and(|(_, d)| d == digest))
+        instruments.iter().any(|item| {
+            item.asset
+                .rsplit_once('@')
+                .is_some_and(|(_, manifest)| manifest == digest)
+        })
     });
     if instruments.is_empty() || instruments.len() > 64 {
         bail!("select between 1 and 64 simulation packages");
@@ -224,8 +229,8 @@ fn compose_packages(
             .digest()
             .context("simulation requires digest-pinned packages")?;
         let template = match templates.entry(digest.to_owned()) {
-            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-            std::collections::hash_map::Entry::Vacant(e) => e.insert(
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => entry.insert(
                 prepare(cache, digest, &destination.join(index.to_string()))
                     .with_context(|| format!("cannot prepare simulation package {reference}"))?,
             ),
@@ -256,10 +261,11 @@ fn compose_packages(
             .repository()
             .rsplit_once('/')
             .context("instrument asset has no namespace")?;
+        let trimmed_version = placement.version.trim();
         device.asset_ref = Some(osdl_core::config::SimulationAssetRef {
             namespace: namespace.to_owned(),
             name: name.to_owned(),
-            version: Some(placement.version.clone()),
+            version: (!trimmed_version.is_empty()).then(|| trimmed_version.to_owned()),
         });
         device.properties.insert(
             "model_registry".into(),
@@ -313,101 +319,4 @@ fn validate_balance(
         bail!("balance pan radius differs from the model");
     }
     Ok(())
-}
-
-/// Admitted configuration for a staged revision. Composition never mutates the live world.
-pub(crate) struct PreparedScene {
-    pub(crate) ticket: uuid::Uuid,
-    revision: u64,
-    config: Option<SimulationConfig>,
-    poses: Vec<osdl_core::simulation::world::DevicePose>,
-}
-
-impl PreparedScene {
-    pub async fn apply(self, engine: &osdl_core::EngineHandle) -> Result<(), String> {
-        engine
-            .apply_simulation_scene(self.revision, self.config.as_ref(), &self.poses)
-            .await
-    }
-}
-
-pub(crate) async fn prepare_revision(
-    engine: &osdl_core::EngineHandle,
-    revision: u64,
-    templates: SceneTemplates,
-) -> anyhow::Result<PreparedScene> {
-    let config = engine.config();
-    let world = &config
-        .simulation
-        .as_ref()
-        .context("simulation unavailable")?
-        .world_id;
-    let root = config
-        .data_dir
-        .as_ref()
-        .context("scene directory unavailable")?;
-    let scene = SceneDefinition::read(&root.join(format!("scene-{revision}.json")))?;
-    if scene.revision != 0 && scene.revision != revision {
-        bail!("scene revision does not match the requested revision");
-    }
-    let devices = engine.list_devices().await;
-    let ids: std::collections::HashMap<_, _> = devices
-        .iter()
-        .map(|d| {
-            (
-                d.id.as_str(),
-                d.properties
-                    .get("model_manifest_digest")
-                    .and_then(|v| v.as_str()),
-            )
-        })
-        .collect();
-    let topology_changed = ids.len() != scene.instruments.len()
-        || scene.instruments.iter().any(|i| {
-            ids.get(osdl_core::transport::simulation::device_id_for(world, &i.id).as_str())
-                .copied()
-                .flatten()
-                != i.asset.rsplit_once('@').map(|(_, d)| d)
-        });
-    let poses = scene
-        .instruments
-        .iter()
-        .map(|i| osdl_core::simulation::world::DevicePose {
-            id: i.id.clone(),
-            position: i.position,
-            rotation: i.rotation,
-            parent: i
-                .parent
-                .as_ref()
-                .map(|p| osdl_core::transport::simulation::device_id_for(world, p)),
-        })
-        .collect::<Vec<_>>();
-    let next = if topology_changed {
-        let root = root.clone();
-        let world = world.clone();
-        Some(
-            tokio::task::spawn_blocking(move || {
-                let directory = tempfile::tempdir_in(&root)?;
-                let mut templates = templates
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("scene unavailable"))?;
-                compose_packages(
-                    &AssetCache::open(root.join("assets"))?,
-                    &scene.instruments,
-                    directory.path(),
-                    &world,
-                    &mut templates,
-                )
-            })
-            .await??,
-        )
-    } else {
-        None
-    };
-    Ok(PreparedScene {
-        ticket: uuid::Uuid::new_v4(),
-        revision,
-        config: next,
-        poses,
-    })
 }

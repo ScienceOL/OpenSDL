@@ -43,11 +43,24 @@ impl Authorizer {
         &self,
         request: &Request<T>,
     ) -> Result<Option<Resource>, Status> {
+        self.authorize_writable(request, "laboratory profile update denied")
+    }
+
+    pub(crate) fn authorize_admin<T>(
+        &self,
+        request: &Request<T>,
+    ) -> Result<Option<Resource>, Status> {
+        self.authorize_writable(request, "administrator access required")
+    }
+
+    fn authorize_writable<T>(
+        &self,
+        request: &Request<T>,
+        denied_message: &'static str,
+    ) -> Result<Option<Resource>, Status> {
         let (lease, writable) = self.evaluate(request, Permission::Read)?;
         if !writable {
-            return Err(Status::permission_denied(
-                "laboratory profile update denied",
-            ));
+            return Err(Status::permission_denied(denied_message));
         }
         Ok(lease)
     }

@@ -185,14 +185,22 @@ impl AccountAdminEndpoint {
     }
 
     pub async fn serve(self) -> anyhow::Result<()> {
+        self.serve_with_shutdown(std::future::pending()).await
+    }
+
+    pub async fn serve_with_shutdown(
+        self,
+        shutdown_signal: impl std::future::Future<Output = ()> + Send,
+    ) -> anyhow::Result<()> {
         let mut server = tonic::transport::Server::builder();
         #[cfg(unix)]
         {
             server
                 .add_service(self.service)
-                .serve_with_incoming(tokio_stream::wrappers::UnixListenerStream::new(
-                    self.socket.0,
-                ))
+                .serve_with_incoming_shutdown(
+                    tokio_stream::wrappers::UnixListenerStream::new(self.socket.0),
+                    shutdown_signal,
+                )
                 .await?;
         }
         #[cfg(windows)]
@@ -203,7 +211,10 @@ impl AccountAdminEndpoint {
                     self.service,
                     crate::auth::bearer_interceptor(token),
                 ))
-                .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
+                .serve_with_incoming_shutdown(
+                    tokio_stream::wrappers::TcpListenerStream::new(listener),
+                    shutdown_signal,
+                )
                 .await?;
         }
         Ok(())

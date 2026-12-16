@@ -14,7 +14,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
-        Arc,
+        Arc, Mutex as StdMutex,
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -71,7 +71,7 @@ pub struct WorldRuntime {
     state: Mutex<WorldState>,
     tx: mpsc::UnboundedSender<TransportRx>,
     running: AtomicBool,
-    task: Mutex<Option<JoinHandle<()>>>,
+    task: StdMutex<Option<JoinHandle<()>>>,
 }
 
 pub struct DevicePose {
@@ -104,7 +104,7 @@ impl WorldRuntime {
             }),
             tx,
             running: AtomicBool::new(false),
-            task: Mutex::new(None),
+            task: StdMutex::new(None),
         }))
     }
 
@@ -209,7 +209,6 @@ impl WorldRuntime {
     }
 
     pub async fn start(self: &Arc<Self>) {
-        let mut task = self.task.lock().await;
         if self.running.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -219,21 +218,45 @@ impl WorldRuntime {
                 self.emit(device, &state);
             }
         }
-        let world = self.clone();
-        *task = Some(tokio::spawn(async move {
+        if !self.is_running() {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        let handle = tokio::spawn(async move {
             let mut deadline = tokio::time::Instant::now();
-            while world.is_running() {
+            loop {
+                let Some(world) = weak.upgrade() else {
+                    break;
+                };
+                if !world.is_running() {
+                    break;
+                }
                 let dt = 1.0 / f64::from(world.tick_hz.load(Ordering::Relaxed));
+                drop(world);
                 deadline += Duration::from_secs_f64(dt);
                 tokio::time::sleep_until(deadline).await;
+                let Some(world) = weak.upgrade() else {
+                    break;
+                };
+                if !world.is_running() {
+                    break;
+                }
                 world.advance(dt).await;
                 deadline = deadline.max(tokio::time::Instant::now());
             }
-        }));
+        });
+        let mut task = self.task.lock().unwrap();
+        if !self.is_running() {
+            handle.abort();
+            return;
+        }
+        if let Some(previous) = task.replace(handle) {
+            previous.abort();
+        }
     }
     pub async fn stop(&self) {
-        let mut task = self.task.lock().await;
         self.running.store(false, Ordering::Release);
+        let mut task = self.task.lock().unwrap();
         if let Some(task) = task.take() {
             task.abort();
         }
@@ -328,5 +351,46 @@ impl WorldRuntime {
                 data,
             });
         }
+    }
+}
+
+impl Drop for WorldRuntime {
+    fn drop(&mut self) {
+        self.running.store(false, Ordering::SeqCst);
+        if let Ok(mut guard) = self.task.lock() {
+            if let Some(handle) = guard.take() {
+                handle.abort();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transport::simulation::BuiltinSimulationBackendFactory;
+
+    #[tokio::test]
+    async fn dropping_world_runtime_aborts_tick_task_without_explicit_stop() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let config = SimulationConfig {
+            world_id: "drop-test".into(),
+            tick_hz: 50,
+            devices: Vec::new(),
+            samples: Vec::new(),
+            ..Default::default()
+        };
+        let world = WorldRuntime::new(&config, tx, &BuiltinSimulationBackendFactory).unwrap();
+        let weak = Arc::downgrade(&world);
+        world.start().await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert_eq!(Arc::strong_count(&world), 1);
+        drop(world);
+        assert!(weak.upgrade().is_none());
+        tokio::time::timeout(Duration::from_secs(1), async {
+            assert!(rx.recv().await.is_none());
+        })
+        .await
+        .expect("transport channel closes once world and tick task exit");
     }
 }

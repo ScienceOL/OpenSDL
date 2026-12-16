@@ -4,7 +4,6 @@ mod wait_for_device;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use osdl_core::protocol::DeviceCommand;
 use osdl_core::EngineHandle;
 use osdl_proto::v1 as pb;
 use tokio::sync::{broadcast, Notify};
@@ -14,8 +13,8 @@ use tonic::{Request, Response, Status};
 use crate::authorization::stream::{expires, guard_stream};
 use crate::authorization::{Authorizer, Permission};
 use crate::convert::{
-    command_result_to_pb, device_to_pb, event_to_pb, hashmap_to_struct, json_to_struct,
-    lagged_event, node_to_pb, now_ts, status_to_pb, struct_to_json_map,
+    command_result_to_pb, device_to_pb, event_to_pb, filter_devices, hashmap_to_struct,
+    json_to_struct, lagged_event, node_to_pb, now_ts, pb_to_device_command, status_to_pb,
 };
 
 /// Shared identity the gRPC layer needs at request-handling time.
@@ -39,8 +38,8 @@ pub struct OsdlService {
     /// Stops the media publisher when the server shuts down.
     shutdown: Arc<Notify>,
     media_publishers: crate::media_publish::Publishers,
-    prepared_scene: Arc<tokio::sync::Mutex<Option<crate::simulation_asset::PreparedScene>>>,
-    scene_templates: crate::simulation_asset::SceneTemplates,
+    has_physical: bool,
+    simulation: Option<Arc<crate::simulation_plane::SimulationPlane>>,
 }
 
 impl OsdlService {
@@ -68,6 +67,25 @@ impl OsdlService {
         self
     }
 
+    pub fn with_physical(mut self, has_physical: bool) -> Self {
+        self.has_physical = has_physical;
+        self
+    }
+
+    pub fn with_simulation_plane(
+        mut self,
+        simulation: Arc<crate::simulation_plane::SimulationPlane>,
+    ) -> Self {
+        self.simulation = Some(simulation);
+        self
+    }
+
+    pub(crate) fn simulation_plane(
+        &self,
+    ) -> Option<&Arc<crate::simulation_plane::SimulationPlane>> {
+        self.simulation.as_ref()
+    }
+
     pub fn new(engine: EngineHandle, identity: ServerIdentity) -> Self {
         Self::with_shutdown(engine, identity, Arc::new(Notify::new()))
     }
@@ -84,9 +102,9 @@ impl OsdlService {
             worker_telemetry: None,
             lab_profile: None,
             shutdown,
-            prepared_scene: Default::default(),
-            scene_templates: Default::default(),
             media_publishers: crate::media_publish::Publishers::default(),
+            has_physical: true,
+            simulation: None,
         }
     }
 }
@@ -100,6 +118,9 @@ impl pb::osdl_server::Osdl for OsdlService {
         request: Request<pb::PublishMediaRequest>,
     ) -> Result<Response<Self::PublishMediaStream>, Status> {
         let lease = self.authorizer.authorize(&request, Permission::Read)?;
+        if !self.has_physical {
+            return Err(Status::failed_precondition("physical plane unavailable"));
+        }
         let stream = tokio::select! {
             biased;
             status = expires(lease.as_ref()) => return Err(status),
@@ -107,42 +128,15 @@ impl pb::osdl_server::Osdl for OsdlService {
         };
         Ok(Response::new(guard_stream(stream, lease)))
     }
-    async fn prepare_scene(
-        &self,
-        request: Request<pb::PrepareSceneRequest>,
-    ) -> Result<Response<pb::PrepareSceneResponse>, Status> {
-        self.authorizer.authorize(&request, Permission::Shutdown)?;
-        let mut pending = self.prepared_scene.lock().await;
-        let scene = crate::simulation_asset::prepare_revision(
-            &self.engine,
-            request.into_inner().revision,
-            self.scene_templates.clone(),
-        )
-        .await
-        .map_err(|e| Status::failed_precondition(e.to_string()))?;
-        let ticket = scene.ticket.to_string();
-        *pending = Some(scene);
-        Ok(Response::new(pb::PrepareSceneResponse { ticket }))
-    }
-    async fn apply_scene(
-        &self,
-        request: Request<pb::ApplySceneRequest>,
-    ) -> Result<Response<pb::ApplySceneResponse>, Status> {
-        self.authorizer.authorize(&request, Permission::Shutdown)?;
-        let ticket = request.into_inner().ticket;
-        let mut pending = self.prepared_scene.lock().await;
-        let scene = pending
-            .take_if(|scene| uuid::Uuid::try_parse(&ticket) == Ok(scene.ticket))
-            .ok_or_else(|| Status::aborted("prepared scene expired"))?;
-        scene.apply(&self.engine).await.map_err(Status::internal)?;
-        Ok(Response::new(pb::ApplySceneResponse {}))
-    }
 
     async fn read_snapshot(
         &self,
         request: Request<pb::ReadSnapshotRequest>,
     ) -> Result<Response<pb::ReadSnapshotResponse>, Status> {
         self.authorizer.authorize(&request, Permission::Read)?;
+        if !self.has_physical {
+            return Err(Status::failed_precondition("physical plane unavailable"));
+        }
         let root = self
             .engine
             .snapshot_root()
@@ -176,8 +170,13 @@ impl pb::osdl_server::Osdl for OsdlService {
             socket_path: self.identity.socket_path.clone(),
             listen_addr: self.identity.listen_addr.clone(),
             engine: Some(engine),
-            started_at: Some(self.identity.started_at.clone()),
+            started_at: Some(self.identity.started_at),
             laboratory,
+            capabilities: Some(pb::LabCapabilities {
+                has_physical: self.has_physical,
+                has_simulation: self.simulation.is_some(),
+            }),
+            simulation: self.simulation.as_ref().map(|plane| plane.status()),
         }))
     }
 
@@ -200,6 +199,9 @@ impl pb::osdl_server::Osdl for OsdlService {
         req: Request<pb::ListNodesRequest>,
     ) -> Result<Response<pb::ListNodesResponse>, Status> {
         self.authorizer.authorize(&req, Permission::Read)?;
+        if !self.has_physical {
+            return Ok(Response::new(pb::ListNodesResponse { nodes: Vec::new() }));
+        }
         let nodes = self
             .engine
             .list_nodes()
@@ -215,25 +217,14 @@ impl pb::osdl_server::Osdl for OsdlService {
         req: Request<pb::ListDevicesRequest>,
     ) -> Result<Response<pb::ListDevicesResponse>, Status> {
         self.authorizer.authorize(&req, Permission::Read)?;
+        if !self.has_physical {
+            return Ok(Response::new(pb::ListDevicesResponse {
+                devices: Vec::new(),
+                workers: Vec::new(),
+            }));
+        }
         let filter = req.into_inner();
-        let devices = self
-            .engine
-            .list_devices()
-            .await
-            .into_iter()
-            .filter(|d| {
-                filter.adapter.as_deref().is_none_or(|a| d.adapter == a)
-                    && filter
-                        .device_type
-                        .as_deref()
-                        .is_none_or(|t| d.device_type == t)
-                    && filter
-                        .role
-                        .as_deref()
-                        .is_none_or(|r| d.role.as_deref() == Some(r))
-            })
-            .map(|d| device_to_pb(&d))
-            .collect();
+        let devices = filter_devices(self.engine.list_devices().await, &filter);
         let workers = self
             .worker_telemetry
             .iter()
@@ -248,6 +239,9 @@ impl pb::osdl_server::Osdl for OsdlService {
     ) -> Result<Response<pb::Device>, Status> {
         self.authorizer.authorize(&req, Permission::Read)?;
         let device_id = req.into_inner().device_id;
+        if !self.has_physical {
+            return Err(Status::not_found(format!("unknown device: {device_id}")));
+        }
         match self.engine.get_device(&device_id).await {
             Some(d) => Ok(Response::new(device_to_pb(&d))),
             None => Err(Status::not_found(format!("unknown device: {device_id}"))),
@@ -259,6 +253,9 @@ impl pb::osdl_server::Osdl for OsdlService {
         req: Request<pb::WaitForDeviceRequest>,
     ) -> Result<Response<pb::Device>, Status> {
         let lease = self.authorizer.authorize(&req, Permission::Read)?;
+        if !self.has_physical {
+            return Err(Status::failed_precondition("physical plane unavailable"));
+        }
         // Subscribe before snapshot lookup so an arriving device cannot be missed.
         wait_for_device::wait(
             &self.engine,
@@ -274,39 +271,30 @@ impl pb::osdl_server::Osdl for OsdlService {
         req: Request<pb::SendCommandRequest>,
     ) -> Result<Response<pb::CommandResult>, Status> {
         let authority = self.authorizer.authorize(&req, Permission::Operate)?;
-        let mut r = req.into_inner();
-        assign_command_id(&mut r);
-
-        let params = r
-            .params
-            .as_ref()
-            .map(|s| serde_json::Value::Object(struct_to_json_map(s)))
-            .unwrap_or(serde_json::Value::Null);
-
-        let cmd = DeviceCommand {
-            command_id: r.command_id,
-            device_id: r.device_id,
-            action: r.action,
-            params,
-        };
-
-        if let Some(lease) = authority {
+        if !self.has_physical {
+            return Err(Status::failed_precondition("physical plane unavailable"));
+        }
+        let mut payload = req.into_inner();
+        assign_command_id(&mut payload);
+        let command = pb_to_device_command(payload);
+        if let Some(lease) = authority.as_ref() {
             lease.check_current()?;
             lease.audit_account(
                 "send_command",
                 (
                     &self.identity.instance,
-                    &cmd.command_id,
-                    &cmd.device_id,
-                    &cmd.action,
+                    &command.command_id,
+                    &command.device_id,
+                    &command.action,
                 ),
             );
         }
         let result = self
             .engine
-            .send_command(cmd)
+            .send_command(command)
             .await
             .map_err(Status::failed_precondition)?;
+        drop(authority);
 
         Ok(Response::new(command_result_to_pb(&result)))
     }
@@ -320,6 +308,16 @@ impl pb::osdl_server::Osdl for OsdlService {
     ) -> Result<Response<Self::StreamEventsStream>, Status> {
         let lease = self.authorizer.authorize(&req, Permission::Read)?;
         let kinds = req.into_inner().kinds;
+        if !self.has_physical {
+            let engine = self.engine.clone();
+            let idle = async_stream::stream! {
+                engine.stop_requested().await;
+                if false {
+                    yield Ok(lagged_event(0));
+                }
+            };
+            return Ok(Response::new(guard_stream(Box::pin(idle), lease)));
+        }
         // Subscribe BEFORE reading the snapshot so we don't lose any
         // event fired between the snapshot read and the loop start.
         // The snapshot may overlap with a live event still in the
@@ -393,10 +391,11 @@ impl pb::osdl_server::Osdl for OsdlService {
     }
 }
 
-fn event_kind_matches(ev: &pb::Event, allowed: &[String]) -> bool {
+pub(crate) fn event_kind_matches(ev: &pb::Event, allowed: &[String]) -> bool {
     let name = match &ev.kind {
         Some(pb::event::Kind::DeviceOnline(_)) => "device_online",
         Some(pb::event::Kind::SimulationSceneChanged(_)) => "simulation_scene_changed",
+        Some(pb::event::Kind::SimulationStatus(_)) => "simulation_status",
         Some(pb::event::Kind::DeviceOffline(_)) => "device_offline",
         Some(pb::event::Kind::DeviceStatus(_)) => "device_status",
         Some(pb::event::Kind::CommandResult(_)) => "command_result",

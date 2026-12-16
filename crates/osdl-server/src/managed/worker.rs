@@ -31,6 +31,92 @@ pub async fn run(root: std::path::PathBuf, name: String, generation: i64) -> any
     result
 }
 
+async fn serve(
+    store: &Store,
+    record: &super::store::Record,
+    generation: i64,
+) -> anyhow::Result<()> {
+    let simulation: SimulationConfig = serde_yaml::from_str(&record.config)?;
+    simulation.validate().map_err(anyhow::Error::msg)?;
+    if simulation.engine != "kinematic" {
+        bail!("unsupported managed simulation engine");
+    }
+    super::store::owned_directory(&record.info.data_dir)?;
+    super::store::regular_file(&record.info.data_dir.join("events.sqlite"))?;
+    let events = EventStore::open(record.info.data_dir.join("events.sqlite").as_path())
+        .map_err(anyhow::Error::msg)?;
+    let mut engine = OsdlEngine::new(
+        OsdlConfig {
+            simulation: Some(simulation),
+            data_dir: Some(record.info.data_dir.clone()),
+            ..Default::default()
+        },
+        vec![Box::new(SimulationAdapter::new())],
+    )
+    .with_store(events);
+    let handle = engine.handle();
+    let task = tokio::spawn(async move { engine.run().await });
+    // The existing server owns listener allocation, authentication, event shutdown,
+    // and discovery cleanup. Only this private generation directory is discoverable.
+    let lock_dir = store
+        .directory(&record.info.name)
+        .join(format!("rpc-{generation}"));
+    let serving = crate::serve(
+        handle.clone(),
+        crate::ServeConfig {
+            instance: record.info.name.clone(),
+            listen: crate::ListenConfig {
+                socket_path: None,
+                tcp_addr: Some("127.0.0.1:0".parse()?),
+            },
+            lock_dir: lock_dir.clone(),
+            auth: crate::auth::ListenerAuth::Bearer(record.token.clone()),
+            simulation_plane: None,
+        },
+    );
+    tokio::pin!(serving);
+    // The worker publishes its own readiness, so a hard exit of the initiating
+    // CLI cannot leave a live process without a manageable authenticated endpoint.
+    let ready = async {
+        loop {
+            if !handle.list_devices().await.is_empty() {
+                if let Some(identity) = crate::lockfile::find(&lock_dir, &record.info.name) {
+                    if identity.pid == std::process::id() {
+                        if let Some(address) = identity.listen_addr {
+                            let mut candidate = store.read(&record.info.name)?;
+                            candidate.info.pid = Some(identity.pid);
+                            candidate.info.endpoint = Some(format!("http://{address}"));
+                            if super::control::ready(&candidate).await.unwrap_or(false) {
+                                store.running(
+                                    &record.info.name,
+                                    generation,
+                                    identity.pid,
+                                    &format!("http://{address}"),
+                                )?;
+                                return Ok::<_, anyhow::Error>(());
+                            }
+                        }
+                    }
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    let result = tokio::select! {
+        result = &mut serving => result.context("managed gRPC server"),
+        ready = tokio::time::timeout(std::time::Duration::from_secs(10), ready) => {
+            match ready {
+                Ok(Ok(())) => serving.await.context("managed gRPC server"),
+                Ok(Err(error)) => Err(error),
+                Err(error) => Err(error.into()),
+            }
+        }
+    };
+    handle.request_stop();
+    task.await?;
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,88 +168,4 @@ mod tests {
             super::super::InstanceState::Exited
         ));
     }
-}
-async fn serve(
-    store: &Store,
-    record: &super::store::Record,
-    generation: i64,
-) -> anyhow::Result<()> {
-    let simulation: SimulationConfig = serde_yaml::from_str(&record.config)?;
-    simulation.validate().map_err(anyhow::Error::msg)?;
-    if simulation.engine != "kinematic" {
-        bail!("unsupported managed simulation engine");
-    }
-    super::store::owned_directory(&record.info.data_dir)?;
-    super::store::regular_file(&record.info.data_dir.join("events.sqlite"))?;
-    let events = EventStore::open(record.info.data_dir.join("events.sqlite").as_path())
-        .map_err(anyhow::Error::msg)?;
-    let mut engine = OsdlEngine::new(
-        OsdlConfig {
-            simulation: Some(simulation),
-            data_dir: Some(record.info.data_dir.clone()),
-            ..Default::default()
-        },
-        vec![Box::new(SimulationAdapter::new())],
-    )
-    .with_store(events);
-    let handle = engine.handle();
-    let task = tokio::spawn(async move { engine.run().await });
-    // The existing server owns listener allocation, authentication, event shutdown,
-    // and discovery cleanup. Only this private generation directory is discoverable.
-    let lock_dir = store
-        .directory(&record.info.name)
-        .join(format!("rpc-{generation}"));
-    let serving = crate::serve(
-        handle.clone(),
-        crate::ServeConfig {
-            instance: record.info.name.clone(),
-            listen: crate::ListenConfig {
-                socket_path: None,
-                tcp_addr: Some("127.0.0.1:0".parse()?),
-            },
-            lock_dir: lock_dir.clone(),
-            auth: crate::auth::ListenerAuth::Bearer(record.token.clone()),
-        },
-    );
-    tokio::pin!(serving);
-    // The worker publishes its own readiness, so a hard exit of the initiating
-    // CLI cannot leave a live process without a manageable authenticated endpoint.
-    let ready = async {
-        loop {
-            if !handle.list_devices().await.is_empty() {
-                if let Some(identity) = crate::lockfile::find(&lock_dir, &record.info.name) {
-                    if identity.pid == std::process::id() {
-                        if let Some(address) = identity.listen_addr {
-                            let mut candidate = store.read(&record.info.name)?;
-                            candidate.info.pid = Some(identity.pid);
-                            candidate.info.endpoint = Some(format!("http://{address}"));
-                            if super::control::ready(&candidate).await.unwrap_or(false) {
-                                store.running(
-                                    &record.info.name,
-                                    generation,
-                                    identity.pid,
-                                    &format!("http://{address}"),
-                                )?;
-                                return Ok::<_, anyhow::Error>(());
-                            }
-                        }
-                    }
-                }
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    };
-    let result = tokio::select! {
-        result = &mut serving => result.context("managed gRPC server"),
-        ready = tokio::time::timeout(std::time::Duration::from_secs(10), ready) => {
-            match ready {
-                Ok(Ok(())) => serving.await.context("managed gRPC server"),
-                Ok(Err(error)) => Err(error),
-                Err(error) => Err(error.into()),
-            }
-        }
-    };
-    handle.request_stop();
-    task.await?;
-    result
 }
