@@ -87,7 +87,7 @@ media_sources:
 lab --instance my-lab login --server https://liyanlabs.com
 ```
 
-浏览器打开终端打印的授权链接并确认后，即可启动服务（多节点集群启动方式见 [集群部署指南](cluster.md)）：
+浏览器打开终端打印的直达登录链接：未登录时在页面完成账号登录即可自动完成 CLI 登录并绑定实验室，已登录时点击一次确认按钮即可完成（无需手动输入验证码）。完成后即可启动服务（多节点集群启动方式见 [集群部署指南](cluster.md)）：
 
 ```bash
 lab serve --instance my-lab --auth account --listen 100.64.0.10:50051 \

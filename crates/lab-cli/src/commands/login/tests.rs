@@ -7,7 +7,8 @@ async fn server(status: &str, body: &str) -> (String, tokio::task::JoinHandle<()
     let task = tokio::spawn(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
         let mut buf = [0; 4096];
-        socket.read(&mut buf).await.unwrap();
+        let bytes_read = socket.read(&mut buf).await.unwrap();
+        assert!(bytes_read > 0);
         socket.write_all(response.as_bytes()).await.unwrap();
     });
     (format!("http://{addr}"), task)
@@ -60,7 +61,8 @@ async fn begin_rejects_cross_origin_urls_and_accepts_public_challenge() {
         let task = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut buf = [0; 4096];
-            socket.read(&mut buf).await.unwrap();
+            let bytes_read = socket.read(&mut buf).await.unwrap();
+            assert!(bytes_read > 0);
             socket
                 .write_all(
                     format!(
@@ -75,4 +77,30 @@ async fn begin_rejects_cross_origin_urls_and_accepts_public_challenge() {
         assert_eq!(begin(&client, &origin, "lab").await.is_err(), foreign);
         task.await.unwrap();
     }
+}
+
+#[test]
+fn format_login_prompt_prints_direct_link_without_code_instruction() {
+    let challenge = Challenge {
+        device_code: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned(),
+        user_code: "ABCD-EFGH".to_owned(),
+        verification_uri: "https://liyanlabs.com/#/osdl/authorize".to_owned(),
+        verification_uri_complete: "https://liyanlabs.com/#/osdl/authorize?user_code=ABCD-EFGH"
+            .to_owned(),
+        expires_in: 600,
+        interval: 5,
+    };
+
+    let prompt = format_login_prompt("laboratory", &challenge);
+    let lines: Vec<&str> = prompt.lines().collect();
+
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].contains("laboratory"), "{prompt}");
+    assert_eq!(lines[1], challenge.verification_uri_complete);
+
+    let lowercase = prompt.to_ascii_lowercase();
+    assert!(!lowercase.contains("enter code"), "{prompt}");
+    assert!(!lowercase.contains("enter the code"), "{prompt}");
+    assert!(!lines[0].contains(&challenge.user_code), "{prompt}");
+    assert!(!prompt.contains(&challenge.device_code), "{prompt}");
 }

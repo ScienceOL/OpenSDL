@@ -49,10 +49,7 @@ pub async fn run(args: LoginArgs, instance: Option<String>) -> anyhow::Result<()
         .build()
         .context("initialize HTTPS client")?;
     let challenge = begin(&client, &args.server, &instance).await?;
-    println!(
-        "Open {} and enter code {}",
-        challenge.verification_uri, challenge.user_code
-    );
+    println!("{}", format_login_prompt(&instance, &challenge));
     let authorization = async {
         loop {
             tokio::time::sleep(Duration::from_secs(challenge.interval)).await;
@@ -79,6 +76,14 @@ pub async fn run(args: LoginArgs, instance: Option<String>) -> anyhow::Result<()
         _ = tokio::signal::ctrl_c() => anyhow::bail!("authorization cancelled"),
     }
 }
+
+fn format_login_prompt(instance: &str, challenge: &Challenge) -> String {
+    format!(
+        "Open this link in your browser to sign in and connect laboratory \"{instance}\":\n{}",
+        challenge.verification_uri_complete
+    )
+}
+
 async fn begin(
     client: &reqwest::Client,
     origin: &str,

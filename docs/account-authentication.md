@@ -8,13 +8,16 @@ lab login --server https://liyanlabs.com --instance laboratory
 lab serve --instance laboratory --auth account --listen 100.64.0.9:50051
 ```
 
-Open the printed verification URL, sign in, and explicitly approve the instance.
-The CLI polls at the server interval and stores only the public binding in the
-platform configuration directory, under `instances/laboratory/account.json`.
-There is no saved account access token, refresh token, or password. Publication
-is atomic and create-only. Repeating login for a bound instance fails; reuse its
-binding to retain its laboratory identity. Moving/replacing a binding is an
-explicit administrator operation and changes which account/realm the service trusts.
+`lab login` prints a direct browser sign-in URL. Open that link in your browser
+and sign in to automatically complete CLI login and bind the laboratory; if you
+are already signed in, a single confirmation button completes login with no
+manual code entry. The CLI polls at the server interval and stores only the
+public binding in the platform configuration directory, under
+`instances/laboratory/account.json`. There is no saved account access token,
+refresh token, or password. Publication is atomic and create-only. Repeating
+login for a bound instance fails; reuse its binding to retain its laboratory
+identity. Moving/replacing a binding is an explicit administrator operation and
+changes which account/realm the service trusts.
 
 Supported exact origins are `https://liyanlabs.local` (dev),
 `https://test.liyanlabs.com` (beta), `https://uat.liyanlabs.com` (rc), and
