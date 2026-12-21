@@ -5,7 +5,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
 
-use crate::manifest::{AssetError, SourceFormat, VirtualAssetManifest};
+use crate::manifest::{AssetError, AssetType, SourceFormat, VirtualAssetManifest};
 
 #[derive(Debug)]
 pub struct ValidatedPaths {
@@ -45,7 +45,8 @@ impl ValidatedPaths {
         validate_glb(&paths.preview_model, "preview model")?;
         crate::model::read_preview_model(&paths.preview_model)?;
         validate_thumbnail(&paths.thumbnail)?;
-        if manifest.spec.source.format == SourceFormat::Gltf
+        if manifest.spec.asset_type != AssetType::Scene
+            && manifest.spec.source.format == SourceFormat::Gltf
             && extension(&paths.source_root) == Some("glb")
             && same_content(&paths.source_root, &paths.preview_model)?
         {

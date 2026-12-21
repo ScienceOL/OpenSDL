@@ -629,11 +629,27 @@ async fn account_gateway_enforces_rbac_across_simulation_plane_and_hub_config() 
             .code(),
         Code::PermissionDenied
     );
+    assert_eq!(
+        sim_client
+            .import_local_room(authorized(
+                tokio_stream::iter(vec![pb::ImportLocalRoomChunk { payload: None }]),
+                &gateway.key,
+                viewer_claims(),
+            ))
+            .await
+            .unwrap_err()
+            .code(),
+        Code::PermissionDenied
+    );
 
     let mut json_chunk = serde_json::to_vec(&json!({
         "asset": { "version": "2.0" },
         "scene": 0,
-        "scenes": [{ "extras": { "laboratory": { "benches": [{ "id": "b0", "center": [0, 0.86, 0], "size": [1.5, 0.8], "surfaceY": 0.86 }] } } }]
+        "scenes": [{ "extras": { "laboratory": {
+            "benches": [{ "id": "b0", "center": [0, 0.86, 0], "size": [1.5, 0.8], "surfaceY": 0.86 }],
+            "floorY": 0.0,
+            "bounds": { "min": [-2.0, 0.0, -2.0], "max": [2.0, 2.5, 2.0] }
+        } } }]
     }))
     .unwrap();
     while !json_chunk.len().is_multiple_of(4) {

@@ -120,25 +120,8 @@ pub fn pack_directory(source: &Path, output: &Path) -> Result<PackageDescriptor,
     )?;
     let layers = vec![source_layer, preview_layer, thumbnail_layer];
 
-    let manifest = ImageManifest {
-        schema_version: 2,
-        media_type: MANIFEST_MEDIA_TYPE.to_owned(),
-        artifact_type: ARTIFACT_TYPE.to_owned(),
-        config: config.clone(),
-        layers: layers.clone(),
-        annotations: BTreeMap::from([
-            (
-                TITLE_ANNOTATION.to_owned(),
-                asset.manifest.metadata.display_name.clone(),
-            ),
-            (
-                VERSION_ANNOTATION.to_owned(),
-                asset.manifest.metadata.version.clone(),
-            ),
-        ]),
-    };
-    let manifest_bytes = serde_json::to_vec(&manifest)
-        .map_err(|error| AssetError::invalid(format!("serialize OCI manifest: {error}")))?;
+    let (_manifest, manifest_bytes) =
+        build_image_manifest(&asset.manifest, config.clone(), layers.clone())?;
     let mut manifest_descriptor =
         write_blob(&blob_root, MANIFEST_MEDIA_TYPE, &manifest_bytes, None)?;
     manifest_descriptor.artifact_type = Some(ARTIFACT_TYPE.to_owned());
@@ -172,6 +155,38 @@ pub fn pack_directory(source: &Path, output: &Path) -> Result<PackageDescriptor,
         config,
         layers,
     })
+}
+
+pub(crate) fn build_image_manifest(
+    asset: &VirtualAssetManifest,
+    config: OciDescriptor,
+    layers: Vec<OciDescriptor>,
+) -> Result<(ImageManifest, Vec<u8>), AssetError> {
+    let manifest = ImageManifest {
+        schema_version: 2,
+        media_type: MANIFEST_MEDIA_TYPE.to_owned(),
+        artifact_type: ARTIFACT_TYPE.to_owned(),
+        config,
+        layers,
+        annotations: BTreeMap::from([
+            (
+                TITLE_ANNOTATION.to_owned(),
+                asset.metadata.display_name.clone(),
+            ),
+            (
+                VERSION_ANNOTATION.to_owned(),
+                asset.metadata.version.clone(),
+            ),
+        ]),
+    };
+    let manifest_bytes = serde_json::to_vec(&manifest)
+        .map_err(|error| AssetError::invalid(format!("serialize OCI manifest: {error}")))?;
+    Ok((manifest, manifest_bytes))
+}
+
+/// Builds the deterministic zstd-compressed tar source layer for a validated asset.
+pub fn build_source_archive(asset: &ValidatedAsset) -> Result<Vec<u8>, AssetError> {
+    build_source_layer(asset)
 }
 
 pub(crate) fn digest_bytes(bytes: &[u8]) -> String {
@@ -243,7 +258,7 @@ fn to_posix(path: &Path) -> Result<String, AssetError> {
     Ok(parts.join("/"))
 }
 
-fn thumbnail_media_type(path: &Path) -> Result<&'static str, AssetError> {
+pub fn thumbnail_media_type(path: &Path) -> Result<&'static str, AssetError> {
     match path.extension().and_then(|value| value.to_str()) {
         Some("png") => Ok("image/png"),
         Some("webp") => Ok("image/webp"),

@@ -77,6 +77,8 @@ enum Command {
     Serve(commands::serve::ServeArgs),
     /// Show server identity and engine status.
     Status,
+    /// Control the simulation plane, scenes, rooms, and asset catalog.
+    Sim(commands::sim::SimArgs),
     /// Inspect known devices.
     Device {
         #[command(subcommand)]
@@ -195,6 +197,7 @@ fn main() {
                     Command::Daemon { cmd } => commands::daemon::run(cmd, cache_dir).await,
                     Command::Inspect(args) => commands::inspect::run(args, cache_dir).await,
                     Command::Status => commands::status::run(opts).await,
+                    Command::Sim(args) => commands::sim::run(args, opts).await,
                     Command::Device { cmd } => commands::device::run(cmd, opts).await,
                     Command::Send(args) => commands::send::run(args, opts).await,
                     Command::Events(args) => commands::events::run(args, opts).await,

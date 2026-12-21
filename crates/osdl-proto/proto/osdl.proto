@@ -84,6 +84,7 @@ service Simulation {
   rpc SearchHubAssets(SearchHubAssetsRequest) returns (SearchHubAssetsResponse);
   rpc ResolveSceneRoom(ResolveSceneRoomRequest) returns (ResolveSceneRoomResponse);
   rpc ReadAssetPreview(ReadAssetPreviewRequest) returns (ReadAssetPreviewResponse);
+  rpc ImportLocalRoom(stream ImportLocalRoomChunk) returns (ImportLocalRoomResponse);
 }
 
 message PublishMediaRequest {
@@ -321,6 +322,33 @@ message ReadAssetPreviewResponse {
   uint64 total_size = 2;
   uint64 next_offset = 3;
   bool eof = 4;
+}
+
+message ImportLocalRoomHeader {
+  bytes config_json = 1;
+  string thumbnail_media_type = 2;
+  uint64 preview_size = 3;
+  uint64 thumbnail_size = 4;
+  uint64 source_size = 5;
+}
+
+message ImportLocalRoomChunk {
+  oneof payload {
+    ImportLocalRoomHeader header = 1;
+    bytes preview_glb = 2;
+    bytes thumbnail = 3;
+    bytes source_archive = 4;
+  }
+}
+
+message ImportLocalRoomResponse {
+  string reference = 1;
+  string manifest_digest = 2;
+  string preview_digest = 3;
+  string layout_json = 4;
+  string display_name = 5;
+  string description = 6;
+  repeated string tags = 7;
 }
 
 message LabProfile {

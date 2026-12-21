@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use tonic::Status;
 
 use super::assets::{is_builtin_namespace, is_builtin_room_ref};
-use super::hub::{canonicalize_oci_room_reference, extract_manifest_digest};
+use super::hub::{canonicalize_room_reference, extract_manifest_digest};
 
 pub(crate) const MAX_ARCHIVES: usize = 32;
 const MAX_INSTRUMENTS: usize = 64;
@@ -219,7 +219,7 @@ pub(crate) fn validate_room(raw: &str) -> Result<String, Status> {
         }
         return Ok(trimmed.to_owned());
     }
-    let (canonical, _) = canonicalize_oci_room_reference(trimmed)?;
+    let (canonical, _) = canonicalize_room_reference(trimmed)?;
     Ok(canonical)
 }
 

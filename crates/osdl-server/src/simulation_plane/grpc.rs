@@ -233,4 +233,16 @@ impl pb::simulation_server::Simulation for SimulationService {
             self.plane.read_asset_preview(&request.into_inner()).await?,
         ))
     }
+
+    async fn import_local_room(
+        &self,
+        request: Request<tonic::Streaming<pb::ImportLocalRoomChunk>>,
+    ) -> Result<Response<pb::ImportLocalRoomResponse>, Status> {
+        let authority = self.authorizer.authorize(&request, Permission::Operate)?;
+        Ok(Response::new(
+            self.plane
+                .import_local_room(request.into_inner(), authority)
+                .await?,
+        ))
+    }
 }
