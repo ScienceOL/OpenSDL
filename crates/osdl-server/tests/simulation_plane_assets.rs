@@ -352,8 +352,11 @@ async fn hub_config_search_room_resolution_and_preview_chunking() {
             "size": [2.0, 0.8],
             "surfaceY": 0.86
         }],
-        "floorY": 0
+        "floorY": 0,
+        "bounds": { "min": [-2.0, 0.0, -2.0], "max": [2.0, 2.5, 2.0] }
     });
+    let expected_layout: opensdl_assets::RoomLayout =
+        serde_json::from_value(room_layout.clone()).unwrap();
     let room_glb = build_glb_with_layout(room_layout.clone(), 300_000);
     let (room_manifest, room_preview) = cache_glb_manifest(temp.path(), &room_glb);
     let unreferenced_glb = build_glb_with_layout(room_layout.clone(), 64);
@@ -488,8 +491,8 @@ async fn hub_config_search_room_resolution_and_preview_chunking() {
     assert_eq!(resolved_oci.manifest_digest, room_manifest);
     assert_eq!(resolved_oci.preview_digest, room_preview);
     assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&resolved_oci.layout_json).unwrap(),
-        room_layout
+        serde_json::from_str::<opensdl_assets::RoomLayout>(&resolved_oci.layout_json).unwrap(),
+        expected_layout
     );
 
     let active = service

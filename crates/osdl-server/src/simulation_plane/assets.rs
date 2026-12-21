@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use opensdl_assets::{AssetCache, RegistryClient, RegistryCredentials};
+use opensdl_assets::{AssetCache, AssetError, RegistryClient, RegistryCredentials};
 use osdl_proto::v1 as pb;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -13,14 +13,14 @@ use tonic::{Code, Status};
 
 use super::catalog;
 use super::hub::{
-    canonicalize_oci_room_reference, extract_manifest_digest, parse_pull_reference,
-    validate_digest_status, HubOrigin,
+    canonicalize_local_room_reference, canonicalize_oci_room_reference, extract_manifest_digest,
+    is_local_namespace, parse_pull_reference, validate_digest_status, HubOrigin,
 };
+use super::local_rooms::LocalRoomIndex;
 use super::scene_validation::collect_manifest_digests;
 
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
-pub(crate) const MAX_SCENE_PREVIEW_BYTES: u64 = 8 * 1024 * 1024;
-const MAX_GLB_JSON_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_SCENE_PREVIEW_BYTES: u64 = opensdl_assets::MAX_ROOM_PREVIEW_BYTES;
 const MAX_PREVIEW_CHUNK_BYTES: usize = 262_144;
 const MAX_PULL_CONCURRENCY: usize = 4;
 const MAX_ROOM_REF_BYTES: usize = 512;
@@ -63,64 +63,35 @@ pub(crate) fn is_builtin_room_ref(room_ref: &str) -> bool {
     find_builtin_room(room_ref).is_some()
 }
 
-fn parse_glb_room_layout_json(description: &[u8]) -> Result<Value, Status> {
-    let gltf: Value = serde_json::from_slice(description)
-        .map_err(|_| Status::invalid_argument("invalid glb json chunk"))?;
-    let scene_index = gltf["scene"].as_u64().unwrap_or(0) as usize;
-    let layout = &gltf["scenes"][scene_index]["extras"]["laboratory"];
-    if !layout.is_object() || !layout.get("benches").is_some_and(Value::is_array) {
-        return Err(Status::invalid_argument(
-            "glb scene is missing laboratory layout metadata",
-        ));
-    }
-    Ok(layout.clone())
-}
-
-pub(crate) fn read_glb_room_layout_from_file(path: &Path) -> Result<Value, Status> {
-    let mut file =
-        File::open(path).map_err(|_| Status::not_found("cached room preview blob missing"))?;
-    let file_len = file
-        .metadata()
-        .map_err(|_| Status::internal("failed to inspect room preview blob"))?
-        .len();
+pub(crate) fn read_glb_room_layout_from_file(path: &Path) -> Result<String, Status> {
+    let metadata = match std::fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return Err(Status::not_found("cached room preview blob missing"));
+        }
+        Err(_) => return Err(Status::internal("failed to inspect room preview blob")),
+    };
+    let file_len = metadata.len();
     if file_len > MAX_SCENE_PREVIEW_BYTES {
         return Err(Status::failed_precondition(
-            "asset preview exceeds 8 MiB budget",
+            "asset preview exceeds 32 MiB budget",
         ));
     }
-    if file_len < 20 {
-        return Err(Status::invalid_argument("incomplete glb room preview"));
-    }
-    let mut header = [0_u8; 20];
-    file.read_exact(&mut header)
-        .map_err(|_| Status::invalid_argument("incomplete glb room preview"))?;
-    if &header[..4] != b"glTF"
-        || u32::from_le_bytes(header[4..8].try_into().unwrap()) != 2
-        || &header[16..20] != b"JSON"
-    {
-        return Err(Status::invalid_argument("invalid glb preview header"));
-    }
-    let declared_len = u32::from_le_bytes(header[8..12].try_into().unwrap()) as u64;
-    if declared_len != file_len {
-        return Err(Status::invalid_argument("invalid glb container length"));
-    }
-    let json_size = u32::from_le_bytes(header[12..16].try_into().unwrap()) as usize;
-    if json_size == 0
-        || json_size > MAX_GLB_JSON_BYTES
-        || !json_size.is_multiple_of(4)
-        || 20_u64 + json_size as u64 > file_len
-    {
-        return Err(Status::invalid_argument("invalid glb json chunk length"));
-    }
-    let mut json_bytes = vec![0_u8; json_size];
-    file.read_exact(&mut json_bytes)
-        .map_err(|_| Status::invalid_argument("incomplete glb json chunk"))?;
-    parse_glb_room_layout_json(&json_bytes)
+    let layout = opensdl_assets::room::read_room_layout(path).map_err(|error| match error {
+        AssetError::Read { source, .. } if source.kind() == ErrorKind::NotFound => {
+            Status::not_found("cached room preview blob missing")
+        }
+        AssetError::Read { .. } => Status::internal("failed to read room preview blob"),
+        AssetError::Invalid(message) => Status::invalid_argument(message),
+        other => Status::internal(other.to_string()),
+    })?;
+    serde_json::to_string(&layout).map_err(|_| Status::internal("failed to encode room layout"))
 }
 
 #[derive(Clone)]
 pub struct AssetService {
-    cache: AssetCache,
+    pub(super) cache: AssetCache,
+    pub(super) local_rooms: LocalRoomIndex,
     http: reqwest::Client,
     preview_index: Arc<RwLock<HashMap<String, CachedPreview>>>,
 }
@@ -134,13 +105,16 @@ struct CachedPreview {
 impl AssetService {
     pub fn open(dir: &Path) -> anyhow::Result<Self> {
         std::fs::create_dir_all(dir)?;
-        let cache = AssetCache::open(dir.canonicalize()?.join("assets"))?;
+        let root_dir = dir.canonicalize()?;
+        let cache = AssetCache::open(root_dir.join("assets"))?;
+        let local_rooms = LocalRoomIndex::open(&root_dir)?;
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Self {
             cache,
+            local_rooms,
             http,
             preview_index: Arc::new(RwLock::new(HashMap::new())),
         })
@@ -150,12 +124,41 @@ impl AssetService {
         &self.cache
     }
 
+    pub fn is_local_room_manifest(&self, manifest_digest: &str) -> bool {
+        self.local_rooms.contains_manifest(manifest_digest)
+    }
+
     pub async fn search_hub_assets(
         &self,
         origin: &HubOrigin,
         request: &pb::SearchHubAssetsRequest,
     ) -> Result<pb::SearchHubAssetsResponse, Status> {
-        catalog::search_hub_assets(&self.http, origin, request).await
+        let asset_type = pb::HubAssetType::try_from(request.asset_type)
+            .map_err(|_| Status::invalid_argument("invalid asset_type"))?;
+        let _ = catalog::build_catalog_url(origin, asset_type, request)?;
+        let local_matches = self.local_rooms.search(asset_type, request);
+        match catalog::search_hub_assets(&self.http, origin, request).await {
+            Ok(mut response) => {
+                if !local_matches.is_empty() {
+                    let mut combined = local_matches;
+                    combined.append(&mut response.assets);
+                    response.assets = combined;
+                }
+                Ok(response)
+            }
+            Err(error) if !local_matches.is_empty() => {
+                log::warn!(
+                    "hub catalog unavailable ({}); returning {} local imported room(s)",
+                    error.message(),
+                    local_matches.len()
+                );
+                Ok(pb::SearchHubAssetsResponse {
+                    assets: local_matches,
+                    next_cursor: None,
+                })
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub async fn ensure_assets_cached(
@@ -271,6 +274,21 @@ impl AssetService {
         if is_builtin_namespace(trimmed) {
             return Err(Status::invalid_argument("unknown builtin room reference"));
         }
+        if is_local_namespace(trimmed) {
+            let (canonical_room, manifest_digest) = canonicalize_local_room_reference(trimmed)?;
+            if self
+                .local_rooms
+                .find_by_reference(&canonical_room)
+                .is_none()
+                && !is_authorized(&manifest_digest)
+            {
+                return Err(Status::not_found("local room is not imported"));
+            }
+            return self
+                .resolve_verified_cached_room(canonical_room, manifest_digest, None)
+                .await
+                .map(Some);
+        }
         let (canonical_room, manifest_digest) = canonicalize_oci_room_reference(trimmed)?;
         if !is_authorized(&manifest_digest) {
             return Ok(None);
@@ -284,9 +302,7 @@ impl AssetService {
                 Err(status) if status.code() == Code::NotFound => return Ok(None),
                 Err(status) => return Err(status),
             };
-            let layout = read_glb_room_layout_from_file(&preview.path)?;
-            let layout_json = serde_json::to_string(&layout)
-                .map_err(|_| Status::internal("failed to encode room layout"))?;
+            let layout_json = read_glb_room_layout_from_file(&preview.path)?;
             Ok(Some(pb::ResolveSceneRoomResponse {
                 room_ref: room_owned,
                 manifest_digest: manifest_owned,
@@ -318,6 +334,23 @@ impl AssetService {
         if is_builtin_namespace(trimmed) {
             return Err(Status::invalid_argument("unknown builtin room reference"));
         }
+        if is_local_namespace(trimmed) {
+            let (canonical_room, manifest_digest) = canonicalize_local_room_reference(trimmed)?;
+            if self
+                .local_rooms
+                .find_by_reference(&canonical_room)
+                .is_none()
+            {
+                return Err(Status::not_found("local room is not imported"));
+            }
+            return self
+                .resolve_verified_cached_room(
+                    canonical_room,
+                    manifest_digest,
+                    Some("local room is not imported"),
+                )
+                .await;
+        }
         let parsed = parse_pull_reference(trimmed, active_registry_host)?;
         let manifest_owned = parsed
             .digest()
@@ -337,17 +370,29 @@ impl AssetService {
                 .await?;
         }
 
+        self.resolve_verified_cached_room(canonical_room, manifest_owned, None)
+            .await
+    }
+
+    async fn resolve_verified_cached_room(
+        &self,
+        canonical_room: String,
+        manifest_digest: String,
+        not_found_message: Option<&'static str>,
+    ) -> Result<pb::ResolveSceneRoomResponse, Status> {
         let service = self.clone();
-        let room_owned = canonical_room;
         tokio::task::spawn_blocking(move || {
-            let preview = service.lookup_cached_preview(&manifest_owned)?;
+            let preview = service
+                .lookup_cached_preview(&manifest_digest)
+                .map_err(|status| match not_found_message {
+                    Some(message) if status.code() == Code::NotFound => Status::not_found(message),
+                    _ => status,
+                })?;
             verify_blob_digest_streaming(&preview.path, &preview.digest, MAX_SCENE_PREVIEW_BYTES)?;
-            let layout = read_glb_room_layout_from_file(&preview.path)?;
-            let layout_json = serde_json::to_string(&layout)
-                .map_err(|_| Status::internal("failed to encode room layout"))?;
+            let layout_json = read_glb_room_layout_from_file(&preview.path)?;
             Ok(pb::ResolveSceneRoomResponse {
-                room_ref: room_owned,
-                manifest_digest: manifest_owned,
+                room_ref: canonical_room,
+                manifest_digest,
                 preview_digest: preview.digest,
                 layout_json,
             })
@@ -366,8 +411,7 @@ impl AssetService {
         }
         let manifest_digest = extract_manifest_digest(trimmed)?;
         let preview = self.lookup_cached_preview(&manifest_digest).ok()?;
-        let layout = read_glb_room_layout_from_file(&preview.path).ok()?;
-        serde_json::to_string(&layout).ok()
+        read_glb_room_layout_from_file(&preview.path).ok()
     }
 
     pub fn previews_for_scene(
@@ -428,7 +472,7 @@ impl AssetService {
                 .len();
             if total_size > MAX_SCENE_PREVIEW_BYTES {
                 return Err(Status::failed_precondition(
-                    "asset preview exceeds 8 MiB budget",
+                    "asset preview exceeds 32 MiB budget",
                 ));
             }
             if offset > total_size {
@@ -467,7 +511,7 @@ impl AssetService {
                 if metadata.is_file() {
                     if metadata.len() > MAX_SCENE_PREVIEW_BYTES {
                         return Err(Status::failed_precondition(
-                            "asset preview exceeds 8 MiB budget",
+                            "asset preview exceeds 32 MiB budget",
                         ));
                     }
                     return Ok(cached);
@@ -506,7 +550,7 @@ impl AssetService {
         }
         if metadata.len() > MAX_SCENE_PREVIEW_BYTES {
             return Err(Status::failed_precondition(
-                "asset preview exceeds 8 MiB budget",
+                "asset preview exceeds 32 MiB budget",
             ));
         }
         let resolved = CachedPreview {
@@ -587,4 +631,18 @@ fn read_bounded_file(path: &Path, limit: u64) -> Result<Vec<u8>, Status> {
         ));
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_room_layouts_conform_to_canonical_room_layout_v2() {
+        for room in BUILTIN_ROOMS {
+            let parsed: opensdl_assets::RoomLayout =
+                serde_json::from_str(room.layout_json).expect("builtin layout parses");
+            assert!(!parsed.benches.is_empty());
+        }
+    }
 }

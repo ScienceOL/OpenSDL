@@ -236,6 +236,79 @@ pub(crate) fn validate_digest_status(digest: &str) -> Result<&str, Status> {
 
 const PLACEHOLDER_REGISTRY: &str = "placeholder.invalid";
 
+pub(crate) fn is_local_namespace(room_ref: &str) -> bool {
+    let without_scheme = room_ref.strip_prefix("oci://").unwrap_or(room_ref);
+    without_scheme == "local" || without_scheme.starts_with("local/")
+}
+
+pub(crate) fn canonicalize_local_room_reference(raw: &str) -> Result<(String, String), Status> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(Status::invalid_argument("room reference is required"));
+    }
+    if trimmed.starts_with("oci://") {
+        return Err(Status::invalid_argument(
+            "local room reference must use local/<name>:<version>@sha256:<hex>",
+        ));
+    }
+    let Some(rest) = trimmed.strip_prefix("local/") else {
+        return Err(Status::invalid_argument(
+            "local room reference must start with local/",
+        ));
+    };
+    let Some((name_version, digest)) = rest.split_once('@') else {
+        return Err(Status::invalid_argument(
+            "local room reference requires sha256 digest",
+        ));
+    };
+    validate_digest_status(digest)?;
+    let Some((name, version)) = name_version.split_once(':') else {
+        return Err(Status::invalid_argument(
+            "local room reference requires <name>:<version>",
+        ));
+    };
+    if !is_dns_label(name) || version.is_empty() || version.contains(':') || version.contains('/') {
+        return Err(Status::invalid_argument(
+            "invalid local room name or version",
+        ));
+    }
+    let qualified = format!("{PLACEHOLDER_REGISTRY}/local/{name}:{version}@{digest}");
+    let parsed = AssetReference::parse(&qualified).map_err(|error| {
+        Status::invalid_argument(format!("invalid local room reference: {error}"))
+    })?;
+    if parsed.repository() != format!("local/{name}")
+        || parsed.tag() != Some(version)
+        || parsed.digest() != Some(digest)
+    {
+        return Err(Status::invalid_argument("invalid local room reference"));
+    }
+    Ok((
+        format!("local/{name}:{version}@{digest}"),
+        digest.to_owned(),
+    ))
+}
+
+fn is_dns_label(value: &str) -> bool {
+    if value.is_empty() || value.len() > 63 {
+        return false;
+    }
+    let bytes = value.as_bytes();
+    let is_alphanumeric = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    is_alphanumeric(bytes[0])
+        && is_alphanumeric(bytes[bytes.len() - 1])
+        && bytes
+            .iter()
+            .all(|byte| is_alphanumeric(*byte) || *byte == b'-')
+}
+
+pub(crate) fn canonicalize_room_reference(raw: &str) -> Result<(String, String), Status> {
+    let trimmed = raw.trim();
+    if is_local_namespace(trimmed) {
+        return canonicalize_local_room_reference(trimmed);
+    }
+    canonicalize_oci_room_reference(trimmed)
+}
+
 pub(crate) fn canonicalize_oci_room_reference(raw: &str) -> Result<(String, String), Status> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -277,7 +350,7 @@ pub(crate) fn canonicalize_oci_room_reference(raw: &str) -> Result<(String, Stri
 }
 
 pub(crate) fn extract_manifest_digest(reference: &str) -> Option<String> {
-    canonicalize_oci_room_reference(reference)
+    canonicalize_room_reference(reference)
         .ok()
         .map(|(_, digest)| digest)
 }
@@ -289,6 +362,11 @@ pub(crate) fn parse_pull_reference(
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(Status::invalid_argument("asset reference is required"));
+    }
+    if is_local_namespace(trimmed) {
+        return Err(Status::invalid_argument(
+            "local room references cannot be pulled from a remote registry",
+        ));
     }
     let parsed = if trimmed.starts_with("oci://") || has_explicit_registry(trimmed) {
         let reference = AssetReference::parse(trimmed).map_err(|error| {

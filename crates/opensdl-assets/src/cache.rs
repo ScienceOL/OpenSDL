@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -9,8 +10,12 @@ use sha2::{Digest, Sha256};
 use crate::catalog::{AssetSummary, Catalog, PruneReport};
 use crate::layout::validate_manifest_shape;
 use crate::manifest::{AssetError, VirtualAssetManifest};
-use crate::media_types::MANIFEST_MEDIA_TYPE;
-use crate::package::{ImageManifest, OciDescriptor, PackageDescriptor};
+use crate::media_types::{
+    ARTIFACT_TYPE, CONFIG_MEDIA_TYPE, MANIFEST_MEDIA_TYPE, PREVIEW_MEDIA_TYPE, SOURCE_MEDIA_TYPE,
+};
+use crate::package::{
+    build_image_manifest, digest_bytes, ImageManifest, OciDescriptor, PackageDescriptor,
+};
 use crate::reference::{validate_digest, AssetReference};
 
 #[derive(Debug, Clone)]
@@ -167,6 +172,67 @@ impl AssetCache {
         self.lock()?.import_layout(layout, None)
     }
 
+    /// Constructs the deterministic OCI manifest and stores all asset blobs
+    /// from verified local files into the cache, admitting the package into the
+    /// local catalog and optionally pinning it under `pin_owner_prefix`.
+    pub fn store_package_from_files(
+        &self,
+        asset: &VirtualAssetManifest,
+        source_path: &Path,
+        preview_path: &Path,
+        thumbnail_path: &Path,
+        thumbnail_media_type: &str,
+        pin_owner_prefix: Option<&str>,
+    ) -> Result<PackageDescriptor, AssetError> {
+        asset.validate_declaration()?;
+        if thumbnail_media_type != "image/png" && thumbnail_media_type != "image/webp" {
+            return Err(AssetError::invalid(
+                "thumbnail media type must be image/png or image/webp",
+            ));
+        }
+        let lease = self.lock()?;
+        let config_bytes = serde_json::to_vec(asset)
+            .map_err(|error| AssetError::invalid(format!("serialize asset config: {error}")))?;
+        let config = OciDescriptor {
+            media_type: CONFIG_MEDIA_TYPE.to_owned(),
+            digest: digest_bytes(&config_bytes),
+            size: config_bytes.len() as u64,
+            artifact_type: None,
+            annotations: BTreeMap::new(),
+        };
+        lease.store_bytes(&config, &config_bytes)?;
+
+        let source_layer =
+            self.persist_file_unlocked(source_path, SOURCE_MEDIA_TYPE, "source.tar.zst")?;
+        let preview_layer = self.persist_file_unlocked(
+            preview_path,
+            PREVIEW_MEDIA_TYPE,
+            &asset.spec.preview.model,
+        )?;
+        let thumbnail_layer = self.persist_file_unlocked(
+            thumbnail_path,
+            thumbnail_media_type,
+            &asset.spec.preview.thumbnail,
+        )?;
+
+        let layers = vec![source_layer, preview_layer, thumbnail_layer];
+        let (_manifest, manifest_bytes) = build_image_manifest(asset, config, layers)?;
+        let manifest_descriptor = OciDescriptor {
+            media_type: MANIFEST_MEDIA_TYPE.to_owned(),
+            digest: digest_bytes(&manifest_bytes),
+            size: manifest_bytes.len() as u64,
+            artifact_type: Some(ARTIFACT_TYPE.to_owned()),
+            annotations: BTreeMap::new(),
+        };
+        lease.store_bytes(&manifest_descriptor, &manifest_bytes)?;
+        let package = lease.publish(&manifest_descriptor.digest, None)?;
+        if let Some(prefix) = pin_owner_prefix {
+            let owner = format!("{prefix}{}", package.manifest_digest);
+            lease.catalog()?.pin(&owner, &package.manifest_digest)?;
+        }
+        Ok(package)
+    }
+
     pub async fn lock_async(&self) -> Result<CacheLease, AssetError> {
         let cache = self.clone();
         tokio::task::spawn_blocking(move || cache.lock())
@@ -314,6 +380,51 @@ impl AssetCache {
 
     pub fn resolve_reference(&self, reference: &AssetReference) -> Result<String, AssetError> {
         Catalog::open(&self.catalog_path())?.resolve(reference)
+    }
+
+    fn persist_file_unlocked(
+        &self,
+        source_path: &Path,
+        media_type: &str,
+        title: &str,
+    ) -> Result<OciDescriptor, AssetError> {
+        let mut input =
+            File::open(source_path).map_err(|source| AssetError::read(source_path, source))?;
+        let mut temporary = self.temporary_blob()?;
+        let mut hasher = Sha256::new();
+        let mut size = 0_u64;
+        let mut buffer = [0_u8; 64 * 1024];
+        loop {
+            let count = input
+                .read(&mut buffer)
+                .map_err(|source| AssetError::read(source_path, source))?;
+            if count == 0 {
+                break;
+            }
+            hasher.update(&buffer[..count]);
+            temporary
+                .write_all(&buffer[..count])
+                .map_err(|source| AssetError::read(temporary.path(), source))?;
+            size = size
+                .checked_add(count as u64)
+                .ok_or_else(|| AssetError::invalid("blob size overflow"))?;
+        }
+        temporary
+            .as_file()
+            .sync_all()
+            .map_err(|source| AssetError::read(temporary.path(), source))?;
+        let descriptor = OciDescriptor {
+            media_type: media_type.to_owned(),
+            digest: format!("sha256:{:x}", hasher.finalize()),
+            size,
+            artifact_type: None,
+            annotations: BTreeMap::from([(
+                "org.opencontainers.image.title".to_owned(),
+                title.to_owned(),
+            )]),
+        };
+        self.persist(&descriptor, temporary)?;
+        Ok(descriptor)
     }
 
     fn quarantine(&self, path: &Path, digest: &str) -> Result<(), AssetError> {

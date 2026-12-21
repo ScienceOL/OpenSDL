@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 use anyhow::{anyhow, Context};
 use osdl_proto::v1::osdl_client::OsdlClient;
+use osdl_proto::v1::simulation_client::SimulationClient as RawSimulationClient;
 use osdl_server::{lockfile, paths::Paths};
 use tonic::codegen::InterceptedService;
 use tonic::metadata::MetadataValue;
@@ -24,6 +25,9 @@ use tonic::{Request, Status};
 /// channel in an `InterceptedService` so that the optional bearer-token
 /// path is uniform — the no-token interceptor is a no-op pass-through.
 pub type Client = OsdlClient<InterceptedService<Channel, AuthInterceptor>>;
+pub type SimulationClient = RawSimulationClient<InterceptedService<Channel, AuthInterceptor>>;
+
+pub const DEFAULT_SIM_ENDPOINT: &str = "http://127.0.0.1:50051";
 
 #[derive(Debug, Clone)]
 pub enum Resolved {
@@ -77,6 +81,22 @@ impl Interceptor for AuthInterceptor {
 }
 
 pub fn resolve(opts: &ClientOpts, paths: &Paths) -> anyhow::Result<Resolved> {
+    resolve_inner(opts, paths, None)
+}
+
+pub fn resolve_with_default_tcp(
+    opts: &ClientOpts,
+    paths: &Paths,
+    fallback_endpoint: &str,
+) -> anyhow::Result<Resolved> {
+    resolve_inner(opts, paths, Some(fallback_endpoint))
+}
+
+fn resolve_inner(
+    opts: &ClientOpts,
+    paths: &Paths,
+    fallback_endpoint: Option<&str>,
+) -> anyhow::Result<Resolved> {
     if let Some(name) = &opts.connection {
         return Ok(Resolved::Profile(name.clone()));
     }
@@ -96,10 +116,13 @@ pub fn resolve(opts: &ClientOpts, paths: &Paths) -> anyhow::Result<Resolved> {
     // Auto-discovery.
     let entries = lockfile::list(&paths.lock_dir());
     match entries.len() {
-        0 => Err(anyhow!(
-            "no running OpenSDL server — start one with 'lab serve' (looked in {})",
-            paths.lock_dir().display()
-        )),
+        0 => match fallback_endpoint {
+            Some(endpoint) => parse_explicit(endpoint),
+            None => Err(anyhow!(
+                "no running OpenSDL server — start one with 'lab serve' (looked in {})",
+                paths.lock_dir().display()
+            )),
+        },
         1 => record_to_resolved(&entries[0]),
         _ => {
             let names: Vec<&str> = entries.iter().map(|e| e.instance.as_str()).collect();
@@ -224,6 +247,14 @@ pub fn profile_store() -> anyhow::Result<osdl_auth::ProfileStore> {
 pub async fn connect(resolved: &Resolved, opts: &ClientOpts) -> anyhow::Result<Client> {
     let (channel, interceptor) = transport(resolved, opts).await?;
     Ok(OsdlClient::with_interceptor(channel, interceptor))
+}
+
+pub async fn connect_simulation(
+    resolved: &Resolved,
+    opts: &ClientOpts,
+) -> anyhow::Result<SimulationClient> {
+    let (channel, interceptor) = transport(resolved, opts).await?;
+    Ok(RawSimulationClient::with_interceptor(channel, interceptor))
 }
 pub async fn local_admin(instance: Option<String>) -> anyhow::Result<(Channel, AuthInterceptor)> {
     let paths = Paths::discover().map_err(anyhow::Error::msg)?;

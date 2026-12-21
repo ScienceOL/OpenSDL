@@ -3,6 +3,7 @@ mod catalog;
 pub mod driver;
 mod grpc;
 pub mod hub;
+mod local_rooms;
 mod runtime;
 mod scene_io;
 pub mod scene_store;
@@ -420,8 +421,36 @@ impl SimulationPlane {
         &self,
         request: &pb::ReadAssetPreviewRequest,
     ) -> Result<pb::ReadAssetPreviewResponse, Status> {
-        let authorized = self.scenes.is_manifest_authorized(&request.manifest_digest);
+        let authorized = self.scenes.is_manifest_authorized(&request.manifest_digest)
+            || self.assets.is_local_room_manifest(&request.manifest_digest);
         self.assets.read_preview(request, authorized).await
+    }
+
+    pub(crate) async fn import_local_room(
+        &self,
+        stream: tonic::Streaming<pb::ImportLocalRoomChunk>,
+        authority: Option<Resource>,
+    ) -> Result<pb::ImportLocalRoomResponse, Status> {
+        if let Some(lease) = authority.as_ref() {
+            lease.check_current()?;
+        }
+        let mut shutdown_rx = self.runtime.shutdown_receiver();
+        let imported = self
+            .assets
+            .import_local_room(stream, &mut shutdown_rx, authority.as_ref())
+            .await?;
+        if let Some(lease) = authority.as_ref() {
+            lease.check_current()?;
+            lease.audit_account(
+                "import_local_room",
+                (
+                    &self.instance,
+                    &imported.reference,
+                    &imported.manifest_digest,
+                ),
+            );
+        }
+        Ok(imported)
     }
 
     async fn start_scene_flow(
