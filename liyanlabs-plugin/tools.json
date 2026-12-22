@@ -1,0 +1,992 @@
+{
+  "schema": "liyanlabs.plugin-tools/1",
+  "tools": [
+    {
+      "name": "devices.list",
+      "description": "List physical laboratory devices, cameras, and cluster workers currently visible to the active OpenSDL laboratory runtime.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "both",
+      "teamRole": "viewer",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "coalesceTtlMs": 200,
+      "inputSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+    },
+    {
+      "name": "runtime.status",
+      "description": "Read the active OpenSDL laboratory runtime state, capabilities, laboratory profile, and simulation summary.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "client_module",
+      "teamRole": "viewer",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "coalesceTtlMs": 200,
+      "inputSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+    },
+    {
+      "name": "runtime.inspect",
+      "description": "Inspect active runtime status, Hub configuration, and owner-visible saved laboratory connection profiles.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "client_module",
+      "teamRole": "viewer",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "coalesceTtlMs": 150,
+      "inputSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+    },
+    {
+      "name": "runtime.config.read",
+      "description": "Read the owner's selected local or remote OpenSDL runtime connection configuration.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "client_module",
+      "teamRole": "owner_only",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "inputSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+    },
+    {
+      "name": "hub.config.read",
+      "description": "Read the active OpenSDL Hub registry origin configuration and editability.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "client_module",
+      "teamRole": "viewer",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "inputSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+    },
+    {
+      "name": "laboratory.profile.read",
+      "description": "Read the connected laboratory display profile, revision, icon, members, and write permission.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "client_module",
+      "teamRole": "viewer",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "inputSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+    },
+    {
+      "name": "simulation.devices",
+      "description": "List synthetic instruments currently active in the isolated simulation plane.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "both",
+      "teamRole": "viewer",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "coalesceTtlMs": 200,
+      "inputSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+    },
+    {
+      "name": "simulation.status",
+      "description": "Read the simulation engine lifecycle state, active scene, running scene, and device count.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "both",
+      "teamRole": "viewer",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "coalesceTtlMs": 200,
+      "inputSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+    },
+    {
+      "name": "simulation.environment",
+      "description": "Read a saved simulation scene archive, room layout, preview digest map, and simulation status.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "client_module",
+      "teamRole": "viewer",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "inputSchema": { "type": "object", "additionalProperties": false, "properties": { "scene_id": { "type": "string", "format": "uuid" } } }
+    },
+    {
+      "name": "simulation.inspect",
+      "description": "Inspect the simulation scene, archive list, room layout, preview digests, and read-only connected physical hardware twins.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "both",
+      "teamRole": "viewer",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "coalesceTtlMs": 150,
+      "inputSchema": { "type": "object", "additionalProperties": false, "properties": { "scene_id": { "type": "string", "format": "uuid" } } }
+    },
+    {
+      "name": "simulation.room",
+      "description": "Resolve a simulation room reference to authoritative bench dimensions, layout JSON, and preview digests.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "both",
+      "teamRole": "viewer",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "inputSchema": { "type": "object", "additionalProperties": false, "required": ["room"], "properties": { "room": { "type": "string", "minLength": 1, "maxLength": 512 } } }
+    },
+    {
+      "name": "simulation.preview",
+      "description": "Read a bounded chunk of a cached GLB preview asset by manifest and preview digest.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "client_module",
+      "teamRole": "viewer",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["manifest", "preview", "offset"],
+        "properties": {
+          "manifest": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "preview": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "offset": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    {
+      "name": "simulation.catalog",
+      "description": "Search OpenSDL Hub for simulation room scenes, instruments, or 3D model assets.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "both",
+      "teamRole": "viewer",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type"],
+        "properties": {
+          "type": { "type": "string", "enum": ["scene", "instrument", "model", "all"] },
+          "query": { "type": "string", "maxLength": 256 },
+          "cursor": { "type": "string", "maxLength": 512 },
+          "tag": { "type": "string", "maxLength": 128 },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 32 }
+        }
+      }
+    },
+    {
+      "name": "simulation.scenes.list",
+      "description": "List all saved simulation scene archives and identify the active and running scenes.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "client_module",
+      "teamRole": "viewer",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "inputSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+    },
+    {
+      "name": "simulation.observe",
+      "description": "Observe incremental simulation device status updates or fetch a fresh snapshot from the given scene cursor.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "client_module",
+      "teamRole": "viewer",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "coalesceTtlMs": 150,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["source", "revision"],
+            "properties": {
+              "source": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "revision": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "workflow.list",
+      "description": "List saved experiment workflow drafts stored on this device with cursor pagination.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "client_module",
+      "teamRole": "viewer",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
+          "before": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["updated_at", "id"],
+            "properties": {
+              "updated_at": { "type": "integer" },
+              "id": { "type": "string", "format": "uuid" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "workflow.read",
+      "description": "Read a saved experiment workflow draft, its revision digest, and recent execution runs.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "both",
+      "teamRole": "viewer",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "inputSchema": { "type": "object", "additionalProperties": false, "required": ["workflow_id"], "properties": { "workflow_id": { "type": "string", "format": "uuid" } } }
+    },
+    {
+      "name": "workflow.check",
+      "description": "Validate a saved experiment workflow revision against live device schemas and produce an execution digest.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "client_module",
+      "teamRole": "viewer",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["workflow_id", "revision"],
+        "properties": {
+          "target": { "type": "string", "enum": ["laboratory", "simulation"] },
+          "workflow_id": { "type": "string", "format": "uuid" },
+          "revision": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    {
+      "name": "workflow.run.read",
+      "description": "Read the durable snapshot of a workflow run including its step states and last event sequence.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "client_module",
+      "teamRole": "viewer",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "inputSchema": { "type": "object", "additionalProperties": false, "required": ["run_id"], "properties": { "run_id": { "type": "string", "format": "uuid" } } }
+    },
+    {
+      "name": "workflow.run.events",
+      "description": "Read ordered durable run events after a sequence cursor with optional bounded long polling.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "client_module",
+      "teamRole": "viewer",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 45,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["run_id", "after"],
+        "properties": {
+          "run_id": { "type": "string", "format": "uuid" },
+          "after": { "type": "integer", "minimum": 0 },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 200 },
+          "wait_ms": { "type": "integer", "minimum": 0, "maximum": 25000 }
+        }
+      }
+    },
+    {
+      "name": "workflow.await",
+      "description": "Wait for a bounded interval for one user-approved execution of a saved workflow revision to settle.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "model",
+      "teamRole": "viewer",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 45,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["workflow_id", "revision"],
+        "properties": {
+          "workflow_id": { "type": "string", "format": "uuid" },
+          "revision": { "type": "integer", "minimum": 1 },
+          "run_id": { "type": "string", "format": "uuid" },
+          "after_run_id": { "type": ["string", "null"], "format": "uuid" }
+        }
+      }
+    },
+    {
+      "name": "camera.snapshot",
+      "description": "Capture a fresh JPEG snapshot from a connected laboratory camera and return it as a bounded image.",
+      "readOnly": true,
+      "idempotent": false,
+      "visibility": "both",
+      "teamRole": "operator",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "inputSchema": { "type": "object", "additionalProperties": false, "required": ["source_id"], "properties": { "source_id": { "type": "string", "minLength": 1, "maxLength": 161 } } }
+    },
+    {
+      "name": "camera.prepare",
+      "description": "Return the active OpenSDL runtime epoch used to bind internal media publish grants.",
+      "readOnly": true,
+      "idempotent": true,
+      "visibility": "internal",
+      "teamRole": "viewer",
+      "effectClass": "read",
+      "confirmation": "never",
+      "timeoutSeconds": 15,
+      "inputSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+    },
+    {
+      "name": "camera.publish",
+      "description": "Start an authenticated RTMPS PublishMedia camera stream for an active host-issued media grant.",
+      "readOnly": false,
+      "idempotent": false,
+      "visibility": "internal",
+      "teamRole": "viewer",
+      "effectClass": "local_reversible",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source_id", "publish_url", "generation"],
+        "properties": {
+          "source_id": { "type": "string", "minLength": 1, "maxLength": 161 },
+          "publish_url": { "type": "string", "minLength": 1, "maxLength": 2048 },
+          "generation": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "runtime_epoch": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    {
+      "name": "runtime.connect",
+      "description": "Start a local OpenSDL runtime or connect to a remote OpenSDL server using a saved profile or configuration.",
+      "readOnly": false,
+      "idempotent": false,
+      "visibility": "client_module",
+      "teamRole": "owner_only",
+      "effectClass": "local_reversible",
+      "confirmation": "policy",
+      "timeoutSeconds": 60,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "profile_id": { "type": "string", "format": "uuid" },
+          "connection": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["mode"],
+            "properties": {
+              "mode": { "type": "string", "enum": ["local", "remote"] },
+              "simulation_only": { "type": "boolean" },
+              "auth": { "type": "string", "enum": ["account", "public_key"] },
+              "endpoint": { "type": "string", "minLength": 1, "maxLength": 256 }
+            }
+          },
+          "instance": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "registry_path": { "type": "string", "maxLength": 4096 },
+          "espnow_gateway_ports": {
+            "type": "array",
+            "maxItems": 1,
+            "items": { "type": "string", "maxLength": 4096 }
+          },
+          "config_path": { "type": ["string", "null"], "maxLength": 4096 },
+          "asset_reference": { "type": ["string", "null"], "maxLength": 4096 }
+        }
+      }
+    },
+    {
+      "name": "runtime.stop",
+      "description": "Stop the active OpenSDL runtime connection, child server, active media streams, and running workflows.",
+      "readOnly": false,
+      "idempotent": true,
+      "visibility": "client_module",
+      "teamRole": "owner_only",
+      "effectClass": "local_reversible",
+      "confirmation": "policy",
+      "timeoutSeconds": 30,
+      "inputSchema": { "type": "object", "additionalProperties": false, "properties": { "profile_id": { "type": ["string", "null"], "format": "uuid" } } }
+    },
+    {
+      "name": "runtime.pair",
+      "description": "Pair or re-pair with a remote public-key OpenSDL server through an interactive host prompt.",
+      "readOnly": false,
+      "idempotent": false,
+      "visibility": "client_module",
+      "teamRole": "owner_only",
+      "effectClass": "local_reversible",
+      "confirmation": "policy",
+      "timeoutSeconds": 120,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "profile_id": { "type": "string", "format": "uuid" },
+          "connection": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["mode", "auth", "endpoint"],
+            "properties": {
+              "mode": { "type": "string", "const": "remote" },
+              "auth": { "type": "string", "const": "public_key" },
+              "endpoint": { "type": "string", "minLength": 1, "maxLength": 256 }
+            }
+          },
+          "instance": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "registry_path": { "type": "string", "maxLength": 4096 },
+          "espnow_gateway_ports": {
+            "type": "array",
+            "maxItems": 1,
+            "items": { "type": "string", "maxLength": 4096 }
+          },
+          "config_path": { "type": ["string", "null"], "maxLength": 4096 },
+          "asset_reference": { "type": ["string", "null"], "maxLength": 4096 }
+        }
+      }
+    },
+    {
+      "name": "runtime.profile.create",
+      "description": "Create and initialize a new local physical or simulation-only OpenSDL laboratory profile.",
+      "readOnly": false,
+      "idempotent": false,
+      "visibility": "client_module",
+      "teamRole": "owner_only",
+      "effectClass": "local_reversible",
+      "confirmation": "policy",
+      "timeoutSeconds": 60,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "simulation_only"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "description": { "type": ["string", "null"], "maxLength": 500 },
+          "icon": { "type": ["string", "null"], "maxLength": 32800 },
+          "simulation_only": { "type": "boolean" },
+          "room": { "type": ["string", "null"], "maxLength": 512 }
+        }
+      }
+    },
+    {
+      "name": "runtime.profile.delete",
+      "description": "Delete a saved OpenSDL laboratory profile and clean up its local runtime data directory.",
+      "readOnly": false,
+      "idempotent": true,
+      "visibility": "client_module",
+      "teamRole": "owner_only",
+      "effectClass": "local_reversible",
+      "confirmation": "policy",
+      "timeoutSeconds": 30,
+      "confirmationPreview": {
+        "titleKey": "opensdl.confirm.profile_delete.title",
+        "summaryKey": "opensdl.confirm.profile_delete.summary",
+        "riskLevel": "standard",
+        "fields": [
+          { "labelKey": "opensdl.field.profile_id", "argPath": "profile_id", "format": "code" }
+        ]
+      },
+      "inputSchema": { "type": "object", "additionalProperties": false, "required": ["profile_id"], "properties": { "profile_id": { "type": "string", "format": "uuid" } } }
+    },
+    {
+      "name": "hub.config.update",
+      "description": "Update or reset the custom OpenSDL Hub registry origin on the active runtime.",
+      "readOnly": false,
+      "idempotent": true,
+      "visibility": "client_module",
+      "teamRole": "owner_only",
+      "effectClass": "local_reversible",
+      "confirmation": "policy",
+      "timeoutSeconds": 30,
+      "inputSchema": { "type": "object", "additionalProperties": false, "required": ["origin"], "properties": { "origin": { "type": ["string", "null"], "maxLength": 253 } } }
+    },
+    {
+      "name": "simulation.save",
+      "description": "Save a patched simulation scene layout or restore a previous scene revision with optimistic concurrency.",
+      "readOnly": false,
+      "idempotent": false,
+      "visibility": "both",
+      "teamRole": "manager",
+      "effectClass": "local_reversible",
+      "confirmation": "policy",
+      "timeoutSeconds": 30,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["revision"],
+        "properties": {
+          "scene_id": { "type": "string", "format": "uuid" },
+          "revision": { "type": "integer", "minimum": 1 },
+          "restore_revision": { "type": "integer", "minimum": 1 },
+          "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "description": { "type": "string", "maxLength": 500 },
+          "room": { "type": "string", "maxLength": 512 },
+          "instruments": {
+            "type": "array",
+            "maxItems": 256,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "asset", "version", "position", "rotation"],
+              "properties": {
+                "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+                "asset": { "type": "string", "minLength": 1, "maxLength": 512 },
+                "version": { "type": "string", "minLength": 1, "maxLength": 128 },
+                "position": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+                "rotation": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+                "parent": { "type": ["string", "null"], "maxLength": 128 }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "simulation.start",
+      "description": "Start the simulation engine for the active or specified simulation scene archive.",
+      "readOnly": false,
+      "idempotent": true,
+      "visibility": "both",
+      "teamRole": "operator",
+      "effectClass": "local_reversible",
+      "confirmation": "policy",
+      "timeoutSeconds": 60,
+      "inputSchema": { "type": "object", "additionalProperties": false, "properties": { "scene_id": { "type": "string", "format": "uuid" } } }
+    },
+    {
+      "name": "simulation.stop",
+      "description": "Stop the active simulation engine without modifying saved scene archives.",
+      "readOnly": false,
+      "idempotent": true,
+      "visibility": "both",
+      "teamRole": "operator",
+      "effectClass": "local_reversible",
+      "confirmation": "policy",
+      "timeoutSeconds": 30,
+      "inputSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+    },
+    {
+      "name": "simulation.reset",
+      "description": "Reset runtime simulation state back to the active saved scene baseline.",
+      "readOnly": false,
+      "idempotent": true,
+      "visibility": "both",
+      "teamRole": "operator",
+      "effectClass": "local_reversible",
+      "confirmation": "policy",
+      "timeoutSeconds": 30,
+      "inputSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+    },
+    {
+      "name": "simulation.command",
+      "description": "Send a command to a running synthetic instrument in the isolated simulation plane.",
+      "readOnly": false,
+      "idempotent": false,
+      "visibility": "both",
+      "teamRole": "operator",
+      "effectClass": "local_reversible",
+      "confirmation": "policy",
+      "timeoutSeconds": 60,
+      "confirmationPreview": {
+        "titleKey": "opensdl.confirm.simulation_command.title",
+        "summaryKey": "opensdl.confirm.simulation_command.summary",
+        "riskLevel": "standard",
+        "fields": [
+          { "labelKey": "opensdl.field.device_id", "argPath": "device_id", "format": "code" },
+          { "labelKey": "opensdl.field.action", "argPath": "action", "format": "code" },
+          { "labelKey": "opensdl.field.params", "argPath": "params", "format": "json" },
+          { "labelKey": "opensdl.field.timeout_s", "argPath": "timeout_s", "format": "duration_s" }
+        ],
+        "identityCard": {
+          "titlePath": "device_id",
+          "subtitlePath": "action",
+          "badgeKey": "opensdl.badge.simulation"
+        }
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["device_id", "action"],
+        "properties": {
+          "device_id": { "type": "string", "minLength": 1, "maxLength": 512 },
+          "action": { "type": "string", "minLength": 1, "maxLength": 256 },
+          "params": { "type": "object" },
+          "timeout_s": { "type": "integer", "minimum": 1, "maximum": 60 }
+        }
+      }
+    },
+    {
+      "name": "simulation.scenes.select",
+      "description": "Select a saved simulation scene archive as the active scene.",
+      "readOnly": false,
+      "idempotent": true,
+      "visibility": "both",
+      "teamRole": "operator",
+      "effectClass": "local_reversible",
+      "confirmation": "never",
+      "timeoutSeconds": 30,
+      "inputSchema": { "type": "object", "additionalProperties": false, "required": ["scene_id"], "properties": { "scene_id": { "type": "string", "format": "uuid" } } }
+    },
+    {
+      "name": "simulation.scenes.create",
+      "description": "Create a new simulation scene archive or clone an existing one.",
+      "readOnly": false,
+      "idempotent": false,
+      "visibility": "both",
+      "teamRole": "manager",
+      "effectClass": "local_reversible",
+      "confirmation": "policy",
+      "timeoutSeconds": 30,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "description": { "type": "string", "maxLength": 500 },
+          "room": { "type": "string", "maxLength": 512 },
+          "clone_from_scene_id": { "type": "string", "format": "uuid" }
+        }
+      }
+    },
+    {
+      "name": "simulation.scenes.update",
+      "description": "Update metadata (name or description) of a saved simulation scene archive.",
+      "readOnly": false,
+      "idempotent": true,
+      "visibility": "client_module",
+      "teamRole": "manager",
+      "effectClass": "local_reversible",
+      "confirmation": "policy",
+      "timeoutSeconds": 30,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scene_id", "expected_revision"],
+        "properties": {
+          "scene_id": { "type": "string", "format": "uuid" },
+          "expected_revision": { "type": "integer", "minimum": 1 },
+          "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "description": { "type": ["string", "null"], "maxLength": 500 }
+        }
+      }
+    },
+    {
+      "name": "simulation.scenes.delete",
+      "description": "Delete a saved simulation scene archive.",
+      "readOnly": false,
+      "idempotent": true,
+      "visibility": "client_module",
+      "teamRole": "manager",
+      "effectClass": "local_reversible",
+      "confirmation": "policy",
+      "timeoutSeconds": 30,
+      "inputSchema": { "type": "object", "additionalProperties": false, "required": ["scene_id"], "properties": { "scene_id": { "type": "string", "format": "uuid" } } }
+    },
+    {
+      "name": "workflow.save",
+      "description": "Create or update a local experiment workflow draft without dispatching hardware commands.",
+      "readOnly": false,
+      "idempotent": false,
+      "visibility": "both",
+      "teamRole": "manager",
+      "effectClass": "local_reversible",
+      "confirmation": "policy",
+      "timeoutSeconds": 30,
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["definition"],
+        "properties": {
+          "workflow_id": { "type": "string", "format": "uuid" },
+          "expected_revision": { "type": "integer", "minimum": 1 },
+          "definition": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["title", "steps"],
+            "properties": {
+              "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+              "steps": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 64,
+                "items": { "type": "object" }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "workflow.stop",
+      "description": "Stop an active experiment workflow run cleanly and record its stopped terminal status.",
+      "readOnly": false,
+      "idempotent": true,
+      "visibility": "client_module",
+      "teamRole": "operator",
+      "effectClass": "local_reversible",
+      "confirmation": "policy",
+      "timeoutSeconds": 30,
+      "inputSchema": { "type": "object", "additionalProperties": false, "required": ["run_id"], "properties": { "run_id": { "type": "string", "format": "uuid" } } }
+    },
+    {
+      "name": "device.command",
+      "description": "Send one command to a connected physical laboratory device and wait for its correlated dispatch acknowledgement.",
+      "readOnly": false,
+      "destructive": true,
+      "idempotent": false,
+      "visibility": "both",
+      "teamRole": "operator",
+      "effectClass": "external_writes",
+      "confirmation": "always",
+      "timeoutSeconds": 300,
+      "confirmationPreview": {
+        "titleKey": "opensdl.confirm.device_command.title",
+        "summaryKey": "opensdl.confirm.device_command.summary",
+        "warningKey": "opensdl.confirm.device_command.warning",
+        "riskLevel": "high",
+        "fields": [
+          { "labelKey": "opensdl.field.device_id", "argPath": "device_id", "format": "code" },
+          { "labelKey": "opensdl.field.action", "argPath": "action", "format": "code" },
+          { "labelKey": "opensdl.field.params", "argPath": "params", "format": "json" },
+          { "labelKey": "opensdl.field.timeout_s", "argPath": "timeout_s", "format": "duration_s" }
+        ],
+        "identityCard": {
+          "titlePath": "device_id",
+          "subtitlePath": "action",
+          "badgeKey": "opensdl.badge.physical_hardware"
+        }
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["device_id", "action"],
+        "properties": {
+          "device_id": { "type": "string", "minLength": 1, "maxLength": 545 },
+          "action": { "type": "string", "minLength": 1, "maxLength": 256 },
+          "params": { "type": "object" },
+          "timeout_s": { "type": "integer", "minimum": 1, "maximum": 300 }
+        }
+      }
+    },
+    {
+      "name": "laboratory.profile.update",
+      "description": "Update the connected laboratory's display name, description, and icon with revision concurrency checking.",
+      "readOnly": false,
+      "destructive": false,
+      "idempotent": true,
+      "visibility": "client_module",
+      "teamRole": "manager",
+      "effectClass": "external_writes",
+      "confirmation": "policy",
+      "timeoutSeconds": 30,
+      "confirmationPreview": {
+        "titleKey": "opensdl.confirm.laboratory_profile_update.title",
+        "summaryKey": "opensdl.confirm.laboratory_profile_update.summary",
+        "riskLevel": "standard",
+        "fields": [
+          { "labelKey": "opensdl.field.name", "argPath": "name", "format": "text" },
+          { "labelKey": "opensdl.field.description", "argPath": "description", "format": "text" },
+          { "labelKey": "opensdl.field.revision", "argPath": "revision", "format": "code" }
+        ],
+        "identityCard": {
+          "titlePath": "name",
+          "subtitlePath": "revision",
+          "badgeKey": "opensdl.badge.laboratory"
+        }
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "description", "revision"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "description": { "type": "string", "maxLength": 500 },
+          "icon": { "type": "string", "maxLength": 32800 },
+          "revision": { "type": "string", "format": "uuid" }
+        }
+      }
+    },
+    {
+      "name": "camera.nudge",
+      "description": "Nudge a connected ONVIF PTZ laboratory camera in a discrete pan, tilt, or zoom direction.",
+      "readOnly": false,
+      "destructive": false,
+      "idempotent": false,
+      "visibility": "client_module",
+      "teamRole": "operator",
+      "effectClass": "external_writes",
+      "confirmation": "policy",
+      "timeoutSeconds": 30,
+      "confirmationPreview": {
+        "titleKey": "opensdl.confirm.camera_nudge.title",
+        "summaryKey": "opensdl.confirm.camera_nudge.summary",
+        "riskLevel": "standard",
+        "fields": [
+          { "labelKey": "opensdl.field.source_id", "argPath": "source_id", "format": "code" },
+          { "labelKey": "opensdl.field.direction", "argPath": "direction", "format": "text" }
+        ],
+        "identityCard": {
+          "titlePath": "source_id",
+          "subtitlePath": "direction",
+          "badgeKey": "opensdl.badge.camera_ptz"
+        }
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source_id", "direction"],
+        "properties": {
+          "source_id": { "type": "string", "minLength": 1, "maxLength": 161 },
+          "direction": {
+            "type": "string",
+            "enum": ["up", "down", "left", "right", "zoom_in", "zoom_out"]
+          }
+        }
+      }
+    },
+    {
+      "name": "workflow.start",
+      "description": "Start a checked and user-approved experiment workflow run against physical laboratory or simulation devices.",
+      "readOnly": false,
+      "destructive": true,
+      "idempotent": false,
+      "visibility": "client_module",
+      "teamRole": "operator",
+      "effectClass": "external_writes",
+      "confirmation": "always",
+      "timeoutSeconds": 300,
+      "confirmationPreview": {
+        "titleKey": "opensdl.confirm.workflow_start.title",
+        "summaryKey": "opensdl.confirm.workflow_start.summary",
+        "warningKey": "opensdl.confirm.workflow_start.warning",
+        "riskLevel": "high",
+        "fields": [
+          { "labelKey": "opensdl.field.workflow_title", "argPath": "definition.title", "format": "text" },
+          { "labelKey": "opensdl.field.target", "argPath": "target", "format": "text" },
+          { "labelKey": "opensdl.field.workflow_id", "argPath": "workflow_id", "format": "code" },
+          { "labelKey": "opensdl.field.revision", "argPath": "revision", "format": "number" },
+          { "labelKey": "opensdl.field.run_id", "argPath": "run_id", "format": "code" }
+        ],
+        "identityCard": {
+          "titlePath": "definition.title",
+          "subtitlePath": "workflow_id",
+          "badgeKey": "opensdl.badge.workflow_run"
+        }
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "workflow_id",
+          "revision",
+          "definition_digest",
+          "execution_digest",
+          "definition",
+          "runtime_epoch",
+          "run_id",
+          "expires_at"
+        ],
+        "properties": {
+          "target": { "type": "string", "enum": ["laboratory", "simulation"] },
+          "workflow_id": { "type": "string", "format": "uuid" },
+          "revision": { "type": "integer", "minimum": 1 },
+          "definition_digest": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "execution_digest": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "definition": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["title", "steps"],
+            "properties": {
+              "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+              "steps": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 64,
+                "items": { "type": "object" }
+              }
+            }
+          },
+          "runtime_epoch": { "type": "integer", "minimum": 0 },
+          "run_id": { "type": "string", "format": "uuid" },
+          "expires_at": { "type": "integer" }
+        }
+      }
+    },
+    {
+      "name": "workflow.confirm",
+      "description": "Confirm a paused manual confirmation step inside an active experiment workflow run.",
+      "readOnly": false,
+      "destructive": false,
+      "idempotent": false,
+      "visibility": "client_module",
+      "teamRole": "operator",
+      "effectClass": "external_writes",
+      "confirmation": "always",
+      "timeoutSeconds": 60,
+      "confirmationPreview": {
+        "titleKey": "opensdl.confirm.workflow_confirm.title",
+        "summaryKey": "opensdl.confirm.workflow_confirm.summary",
+        "warningKey": "opensdl.confirm.workflow_confirm.warning",
+        "riskLevel": "high",
+        "fields": [
+          { "labelKey": "opensdl.field.run_id", "argPath": "run_id", "format": "code" },
+          { "labelKey": "opensdl.field.step_id", "argPath": "step_id", "format": "code" },
+          { "labelKey": "opensdl.field.step_label", "argPath": "reviewed_step.label", "format": "text" },
+          { "labelKey": "opensdl.field.step_prompt", "argPath": "reviewed_step.prompt", "format": "text" }
+        ],
+        "identityCard": {
+          "titlePath": "reviewed_step.label",
+          "subtitlePath": "run_id",
+          "badgeKey": "opensdl.badge.manual_confirm"
+        }
+      },
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["run_id", "step_id", "revision", "reviewed_step"],
+        "properties": {
+          "target": { "type": "string", "enum": ["laboratory", "simulation"] },
+          "run_id": { "type": "string", "format": "uuid" },
+          "step_id": { "type": "string", "format": "uuid" },
+          "revision": { "type": "integer", "minimum": 1 },
+          "reviewed_step": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "prompt"],
+            "properties": {
+              "label": { "type": "string", "minLength": 1, "maxLength": 160 },
+              "prompt": { "type": "string", "minLength": 1, "maxLength": 1000 }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

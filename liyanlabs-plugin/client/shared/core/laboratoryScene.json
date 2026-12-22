@@ -1,0 +1,95 @@
+{
+  "coordinates": {
+    "unit": "metre",
+    "up": "Y",
+    "blender": "[x,-z,y]"
+  },
+  "architecture": {
+    "floorY": -0.94,
+    "bounds": {
+      "min": [-4.5, -1.08, -4.4],
+      "max": [4.5, 3, 3.8]
+    },
+    "islands": [
+      {
+        "id": "loading",
+        "kind": "loading",
+        "center": [-2.2, 0, -1.7],
+        "size": [2.6, 1.8],
+        "surfaceY": 0
+      },
+      {
+        "id": "preparation",
+        "kind": "preparation",
+        "center": [2.2, 0, -1.7],
+        "size": [2.6, 1.8],
+        "surfaceY": 0
+      },
+      {
+        "id": "reaction",
+        "kind": "reaction",
+        "center": [-2.2, 0, 1.7],
+        "size": [2.6, 1.8],
+        "surfaceY": 0
+      },
+      {
+        "id": "analysis",
+        "kind": "analysis",
+        "center": [2.2, 0, 1.7],
+        "size": [2.6, 1.8],
+        "surfaceY": 0
+      }
+    ],
+    "wallHeight": 3.6,
+    "overheadClearance": 0.6,
+    "fixtureDrop": 0.3,
+    "emitterDrop": 0.34,
+    "window": {
+      "width": 6.4,
+      "height": 1.94,
+      "centerHeight": 2.07
+    },
+    "ceiling": {
+      "xFractions": [-0.3333333333333333, 0, 0.3333333333333333],
+      "zFractions": [-0.25, 0.25],
+      "diffuserSize": [1.15, 0.29]
+    }
+  },
+  "lighting": {
+    "color": "#fff4df",
+    "ceiling": {
+      "shape": "spot",
+      "intensityCandela": 180,
+      "halfAngleRadians": 1.0471975511965976,
+      "penumbra": 0.35,
+      "decay": 2
+    },
+    "window": {
+      "shape": "directional",
+      "intensity": 3,
+      "outsideDepth": 3,
+      "targetHeightAboveFloor": 0.8
+    },
+    "environmentIntensity": 1,
+    "backgroundIntensity": 1,
+    "backgroundBlurriness": 1,
+    "exposureStops": -2,
+    "calibration": {
+      "numericConvention": "three-linear-irradiance"
+    },
+    "shadows": {
+      "compactWidth": 600,
+      "desktop": {
+        "ceilingMapSize": 1024,
+        "windowMapSize": 2048
+      },
+      "compact": {
+        "ceilingMapSize": 512,
+        "windowMapSize": 1024
+      },
+      "near": 0.1,
+      "normalBias": 0.008,
+      "bias": -5e-5
+    }
+  }
+}

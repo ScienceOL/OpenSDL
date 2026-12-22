@@ -1,0 +1,354 @@
+name: Plugin Release
+
+on:
+  push:
+    tags:
+      - "plugin-v*"
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Target LiyanLabs catalog environment
+        type: choice
+        required: true
+        default: test
+        options:
+          - test
+          - uat
+          - prod
+      publish:
+        description: Upload release objects and publish signed admission to LiyanLabs catalog
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: opensdl-plugin-release-${{ github.ref }}-${{ inputs.target || 'tag' }}
+  cancel-in-progress: false
+
+jobs:
+  client:
+    name: Build and test plugin client modules
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Verify release tag matches plugin manifest version
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          manifest_version="$(python liyanlabs-plugin/scripts/package.py version)"
+          tag_name="${GITHUB_REF_NAME}"
+          if [ "$tag_name" != "plugin-v${manifest_version}" ] && [ "$tag_name" != "v${manifest_version}" ]; then
+            echo "Release tag '${tag_name}' does not match liyanlabs-plugin/plugin.json version '${manifest_version}'" >&2
+            exit 1
+          fi
+      - name: Run packaging script unit tests
+        run: python -m unittest discover -s liyanlabs-plugin/scripts -p "test_*.py" -v
+      - name: Install standalone client dependencies
+        run: npm ci --prefix liyanlabs-plugin/client --ignore-scripts
+      - name: Run client module unit tests
+        run: npm test --prefix liyanlabs-plugin/client
+      - name: Build standalone client module bundles
+        env:
+          OPENSDL_ESBUILD_ROOT: ${{ github.workspace }}/liyanlabs-plugin/client
+          OPENSDL_SOURCE_ROOT: ${{ github.workspace }}
+        run: node liyanlabs-plugin/client/build.mjs --output-dir "$RUNNER_TEMP/opensdl-client"
+      - name: Upload built client resources
+        uses: actions/upload-artifact@v4
+        with:
+          name: opensdl-plugin-client
+          path: ${{ runner.temp }}/opensdl-client
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    name: Package (${{ matrix.platform }}-${{ matrix.arch }})
+    needs:
+      - client
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            platform: darwin
+            arch: arm64
+            rust_target: aarch64-apple-darwin
+            exe_suffix: ""
+          - runner: macos-14
+            platform: darwin
+            arch: x64
+            rust_target: x86_64-apple-darwin
+            exe_suffix: ""
+          - runner: ubuntu-22.04
+            platform: linux
+            arch: x64
+            rust_target: x86_64-unknown-linux-gnu
+            exe_suffix: ""
+          - runner: windows-2022
+            platform: windows
+            arch: x64
+            rust_target: x86_64-pc-windows-msvc
+            exe_suffix: ".exe"
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          targets: ${{ matrix.rust_target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: opensdl-plugin-${{ matrix.platform }}-${{ matrix.arch }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Download built client resources
+        uses: actions/download-artifact@v4
+        with:
+          name: opensdl-plugin-client
+          path: ${{ runner.temp }}/opensdl-client
+      - name: Build provider and CLI binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --target "${{ matrix.rust_target }}" --package opensdl-provider --bin liyanlabs-plugin-opensdl
+          cargo build --release --locked --target "${{ matrix.rust_target }}" --package lab-cli --bin lab
+      - name: Package and verify target archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          provider_bin="target/${{ matrix.rust_target }}/release/liyanlabs-plugin-opensdl${{ matrix.exe_suffix }}"
+          cli_bin="target/${{ matrix.rust_target }}/release/lab${{ matrix.exe_suffix }}"
+          output_dir="${{ runner.temp }}/opensdl-package"
+          python liyanlabs-plugin/scripts/package.py package \
+            --provider-binary "$provider_bin" \
+            --cli-binary "$cli_bin" \
+            --platform "${{ matrix.platform }}" \
+            --arch "${{ matrix.arch }}" \
+            --revision "${{ github.sha }}" \
+            --client-root "${{ runner.temp }}/opensdl-client" \
+            --output "$output_dir"
+          python liyanlabs-plugin/scripts/package.py verify \
+            --plan "$output_dir/${{ matrix.platform }}-${{ matrix.arch }}.plan.json"
+      - name: Upload target package artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: opensdl-plugin-target-${{ matrix.platform }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/opensdl-package
+          if-no-files-found: error
+          retention-days: 7
+
+  sign-and-publish:
+    name: Sign and publish catalog admission
+    needs:
+      - package
+    runs-on: ubuntu-22.04
+    environment: ${{ inputs.target == 'prod' && 'production' || (inputs.target == 'uat' && 'uat' || 'plugin-catalog-test') }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Download all target packages and plans
+        uses: actions/download-artifact@v4
+        with:
+          pattern: opensdl-plugin-target-*
+          path: ${{ runner.temp }}/opensdl-release
+          merge-multiple: true
+      - name: Verify all four target plans
+        shell: bash
+        run: |
+          set -euo pipefail
+          for plan_file in "${{ runner.temp }}/opensdl-release"/*.plan.json; do
+            python liyanlabs-plugin/scripts/package.py verify --plan "$plan_file"
+          done
+      - name: Upload immutable release objects to storage
+        if: github.event_name == 'push' || inputs.publish == true
+        shell: bash
+        env:
+          RELEASE_DIR: ${{ runner.temp }}/opensdl-release
+          RELEASE_BASE_URL: https://storage.liyanlabs.com/liyanlabs-downloads/releases/plugins/opensdl
+          RUSTFS_RELEASE_ACCESS_KEY: ${{ secrets.RUSTFS_RELEASE_ACCESS_KEY }}
+          RUSTFS_RELEASE_SECRET_KEY: ${{ secrets.RUSTFS_RELEASE_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+
+          access_key = os.environ["RUSTFS_RELEASE_ACCESS_KEY"]
+          secret_key = os.environ["RUSTFS_RELEASE_SECRET_KEY"]
+          if not access_key or not secret_key:
+              raise SystemExit("missing release storage credentials")
+          release_dir = Path(os.environ["RELEASE_DIR"])
+          base_url = os.environ["RELEASE_BASE_URL"].rstrip("/")
+          curl_config = "user = " + json.dumps(f"{access_key}:{secret_key}") + "\n"
+          uploaded = set()
+          for plan_path in sorted(release_dir.glob("*.plan.json")):
+              plan = json.loads(plan_path.read_bytes())
+              artifact = plan["artifact"]
+              entries = (
+                  (plan["package"], artifact["packageSha256"], artifact["packageSize"]),
+                  (plan["manifest"], artifact["manifestSha256"], artifact["manifestSize"]),
+              )
+              for rel_path, expected_sha, expected_size in entries:
+                  if rel_path in uploaded:
+                      continue
+                  local_file = release_dir / rel_path
+                  raw_bytes = local_file.read_bytes()
+                  actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+                  if len(raw_bytes) != expected_size or actual_sha != expected_sha:
+                      raise SystemExit(f"digest or size mismatch before upload: {rel_path}")
+                  destination_url = f"{base_url}/{rel_path}"
+                  result = subprocess.run(
+                      [
+                          "curl",
+                          "--disable",
+                          "--config",
+                          "-",
+                          "--aws-sigv4",
+                          "aws:amz:us-east-1:s3",
+                          "--silent",
+                          "--show-error",
+                          "--proto",
+                          "=https",
+                          "--connect-timeout",
+                          "10",
+                          "--max-time",
+                          "120",
+                          "--retry",
+                          "2",
+                          "--retry-max-time",
+                          "300",
+                          "--output",
+                          "/dev/null",
+                          "--write-out",
+                          "%{http_code}",
+                          "--header",
+                          "If-None-Match: *",
+                          "--header",
+                          f"x-amz-content-sha256: {expected_sha}",
+                          "--header",
+                          f"x-amz-meta-sha256: {expected_sha}",
+                          "--upload-file",
+                          str(local_file),
+                          destination_url,
+                      ],
+                      input=curl_config,
+                      text=True,
+                      capture_output=True,
+                      check=True,
+                  )
+                  status_code = result.stdout.strip()
+                  if status_code in {"409", "412"}:
+                      head_result = subprocess.run(
+                          [
+                              "curl",
+                              "--disable",
+                              "--config",
+                              "-",
+                              "--aws-sigv4",
+                              "aws:amz:us-east-1:s3",
+                              "--silent",
+                              "--show-error",
+                              "--proto",
+                              "=https",
+                              "--connect-timeout",
+                              "10",
+                              "--max-time",
+                              "60",
+                              "--head",
+                              "--dump-header",
+                              "-",
+                              "--output",
+                              "/dev/null",
+                              destination_url,
+                          ],
+                          input=curl_config,
+                          text=True,
+                          capture_output=True,
+                          check=True,
+                      )
+                      headers = {}
+                      status_line = ""
+                      for raw_line in head_result.stdout.splitlines():
+                          stripped = raw_line.strip()
+                          if stripped.startswith("HTTP/"):
+                              status_line = stripped
+                          elif ":" in stripped:
+                              header_name, header_value = stripped.split(":", 1)
+                              headers[header_name.strip().lower()] = header_value.strip()
+                      if " 200" not in status_line:
+                          raise SystemExit(f"HEAD verification failed for existing object {rel_path}: {status_line}")
+                      remote_size = headers.get("content-length")
+                      remote_sha = headers.get("x-amz-meta-sha256")
+                      if remote_size != str(expected_size) or remote_sha != expected_sha:
+                          raise SystemExit(
+                              f"existing object mismatch for {rel_path}: size={remote_size} (want {expected_size}), sha={remote_sha} (want {expected_sha})"
+                          )
+                  elif status_code not in {"200", "201", "204"}:
+                      raise SystemExit(f"upload failed for {rel_path}: HTTP {status_code}")
+                  uploaded.add(rel_path)
+          print(f"uploaded {len(uploaded)} immutable release objects")
+          PY
+      - name: Assemble and sign catalog admission document
+        if: github.event_name == 'push' || inputs.publish == true
+        shell: bash
+        env:
+          PLUGIN_RELEASE_SIGNING_SEED: ${{ secrets.PLUGIN_RELEASE_SIGNING_SEED }}
+          PLUGIN_RELEASE_SIGNING_KEY_ID: ${{ vars.PLUGIN_RELEASE_SIGNING_KEY_ID }}
+        run: |
+          set -euo pipefail
+          python liyanlabs-plugin/scripts/package.py assemble \
+            --plans "${{ runner.temp }}/opensdl-release" \
+            --output "${{ runner.temp }}/opensdl-release/admission.json"
+      - name: Publish signed release to LiyanLabs catalog
+        if: github.event_name == 'push' || inputs.publish == true
+        shell: bash
+        env:
+          PLUGIN_CATALOG_API_ORIGIN: ${{ vars.PLUGIN_CATALOG_API_ORIGIN }}
+          PLUGIN_CATALOG_ADMIN_SECRET: ${{ secrets.PLUGIN_CATALOG_ADMIN_SECRET }}
+        run: |
+          set -euo pipefail
+          origin="${PLUGIN_CATALOG_API_ORIGIN:-}"
+          if [ -z "$origin" ]; then
+            case "${{ inputs.target || 'test' }}" in
+              test) origin="https://test.liyanlabs.com" ;;
+              uat) origin="https://uat.liyanlabs.com" ;;
+              prod) origin="https://liyanlabs.com" ;;
+            esac
+          fi
+          python liyanlabs-plugin/scripts/package.py publish \
+            --admission "${{ runner.temp }}/opensdl-release/admission.json" \
+            --api-origin "$origin"
+      - name: Upload signed admission artifact
+        if: github.event_name == 'push' || inputs.publish == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: opensdl-plugin-admission-${{ github.sha }}
+          path: ${{ runner.temp }}/opensdl-release/admission.json
+          if-no-files-found: error
+          retention-days: 30

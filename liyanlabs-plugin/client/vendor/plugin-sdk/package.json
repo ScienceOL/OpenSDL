@@ -1,0 +1,30 @@
+{
+  "name": "@liyanlabs/plugin-sdk",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    },
+    "./ui": {
+      "types": "./ui.d.ts"
+    },
+    "./styles": {
+      "types": "./styles.d.mts",
+      "import": "./styles.mjs"
+    }
+  },
+  "peerDependencies": {
+    "@tailwindcss/node": "4.2.2",
+    "postcss": "8.5.8"
+  },
+  "peerDependenciesMeta": {
+    "@tailwindcss/node": {
+      "optional": true
+    },
+    "postcss": {
+      "optional": true
+    }
+  }
+}

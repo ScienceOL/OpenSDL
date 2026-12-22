@@ -1,0 +1,85 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "com.liyanlabs.opensdl",
+  "version": "0.13.0",
+  "author": {
+    "name": "Liyan Labs"
+  },
+  "description": "Laboratory instruments and simulation on the selected Desktop",
+  "extensions": {
+    "com.liyanlabs": {
+      "schema": "https://liyanlabs.com/schemas/plugin-extension/2.0.0",
+      "displayName": "OpenSDL",
+      "icon": "assets/icon.png",
+      "localProviders": [
+        {
+          "id": "opensdl",
+          "provider": "opensdl",
+          "protocol": "plugin-provider/1",
+          "transport": "stdio",
+          "entrypoint": {
+            "path": "bin/liyanlabs-plugin-opensdl",
+            "args": [],
+            "workingDirectory": "."
+          },
+          "toolCatalog": "tools.json",
+          "connectionModes": ["none"],
+          "lifecycle": {
+            "mode": "persistent",
+            "idleTimeoutSeconds": 900
+          },
+          "mediaPublish": {
+            "startTool": "camera.publish",
+            "maxReadySeconds": 20
+          },
+          "identityAssertion": {
+            "tokenType": "liyanlabs.opensdl.identity+jwt",
+            "scopes": ["opensdl:read", "opensdl:operate"],
+            "maxTtlSeconds": 120
+          },
+          "localPrompt": {
+            "supported": true
+          }
+        }
+      ],
+      "skills": [
+        {
+          "path": "skills/opensdl-scene/SKILL.md",
+          "purpose": "usage"
+        }
+      ],
+      "cli": [
+        {
+          "name": "lab",
+          "entrypoint": "bin/lab",
+          "description": "OpenSDL laboratory CLI for Blender scene conversion, room validation, room import, and simulation control"
+        }
+      ],
+      "teamSharing": {
+        "supported": true,
+        "defaultRole": "viewer",
+        "clientModules": ["opensdl"],
+        "capabilities": ["opensdl"],
+        "highRiskConfirmation": "actor"
+      },
+      "clientModules": [
+        {
+          "id": "opensdl",
+          "platform": "web",
+          "entry": "client/dist/web.js",
+          "files": ["client/dist/web.js"],
+          "inject": ["react", "@liyanlabs/plugin-ui"],
+          "hasSettingsPage": true
+        },
+        {
+          "id": "opensdl",
+          "platform": "native",
+          "entry": "client/dist/native.js",
+          "files": ["client/dist/native.js"],
+          "inject": ["react", "react-native", "@liyanlabs/plugin-ui"],
+          "hasSettingsPage": true
+        }
+      ]
+    }
+  }
+}
