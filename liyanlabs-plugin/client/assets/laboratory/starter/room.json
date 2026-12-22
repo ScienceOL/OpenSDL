@@ -1,0 +1,21 @@
+{
+  "ref": "builtin/starter-bench:1.0.0@sha256:1ca25e69812dfae6eb92c64ec193a596486f6db25d9187be1da1eca220fcf5ae",
+  "digest": "sha256:8c26bcabe9c0a9e5424fb7dde4eff673a21a18eb2cbf3f71b99ce87e798b7b67",
+  "layout": {
+    "benches": [
+      {
+        "center": [0, 0, 0],
+        "size": [0.9, 0.85],
+        "surfaceY": 0,
+        "id": "0"
+      }
+    ],
+    "floorY": -0.94,
+    "bounds": {
+      "min": [-1.5999999999999999, -1.08, -1.925],
+      "max": [1.5999999999999999, 2.49, 1.925]
+    },
+    "exposureStops": -3,
+    "environmentBufferView": 37
+  }
+}

@@ -186,6 +186,9 @@ fn main() {
                 connection: cli.connection,
                 instance: cli.instance,
                 auth_token: cli.auth_token,
+                plugin_data_dir: std::env::var_os("LIYANLABS_PLUGIN_DATA_DIR")
+                    .filter(|value| !value.is_empty())
+                    .map(std::path::PathBuf::from),
             };
             rt.block_on(async move {
                 match other {

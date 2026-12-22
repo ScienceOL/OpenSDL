@@ -1778,6 +1778,7 @@ dependencies = [
  "env_logger",
  "futures-util",
  "hyper-util",
+ "libc",
  "log",
  "opensdl-assets",
  "osdl-auth",
@@ -2193,6 +2194,36 @@ dependencies = [
  "walkdir",
  "winapi-util",
  "zstd",
+]
+
+[[package]]
+name = "opensdl-provider"
+version = "0.5.2"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "env_logger",
+ "futures-util",
+ "hyper-util",
+ "libc",
+ "log",
+ "osdl-auth",
+ "osdl-proto",
+ "prost",
+ "prost-types",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tonic",
+ "tower",
+ "uuid",
 ]
 
 [[package]]
@@ -3915,6 +3946,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "pin-project-lite",
  "tokio",
 ]
@@ -4251,6 +4283,7 @@ dependencies = [
  "getrandom 0.4.2",
  "js-sys",
  "rand 0.10.0",
+ "serde_core",
  "wasm-bindgen",
 ]
 

@@ -1,0 +1,45 @@
+[package]
+name = "opensdl-provider"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "LiyanLabs stdio MCP provider for OpenSDL laboratories"
+
+[lib]
+name = "opensdl_provider"
+path = "src/lib.rs"
+
+[[bin]]
+name = "liyanlabs-plugin-opensdl"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+env_logger.workspace = true
+futures-util = "0.3"
+hyper-util.workspace = true
+log.workspace = true
+osdl-auth = { path = "../osdl-auth" }
+osdl-proto = { path = "../osdl-proto" }
+prost.workspace = true
+prost-types.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tokio-util = { workspace = true, features = ["rt"] }
+tonic = { workspace = true, features = ["tls-ring"] }
+tower.workspace = true
+uuid = { workspace = true, features = ["serde"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+

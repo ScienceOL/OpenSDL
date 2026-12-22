@@ -1,0 +1,81 @@
+{
+  "repository": "UniversalRobots/Universal_Robots_ROS2_Description",
+  "commit": "6662e15f32c23c12ece57d0050aee9a716e4fc41",
+  "sources": [
+    {
+      "sha256": "d2eb6b60edf4c18b347c0612598f3c2b95fd0b189cf16fdb8c2f2ac119a0a82f",
+      "url": "https://raw.githubusercontent.com/UniversalRobots/Universal_Robots_ROS2_Description/6662e15f32c23c12ece57d0050aee9a716e4fc41/urdf/ur.urdf.xacro",
+      "path": "urdf/ur.urdf.xacro"
+    },
+    {
+      "sha256": "2683ddcc2db392116d69ac775e4d6dd1c7b3d420f9eca926bd10cf43a1ce8b35",
+      "url": "https://raw.githubusercontent.com/UniversalRobots/Universal_Robots_ROS2_Description/6662e15f32c23c12ece57d0050aee9a716e4fc41/urdf/ur_macro.xacro",
+      "path": "urdf/ur_macro.xacro"
+    },
+    {
+      "sha256": "91b5a8c55c3a0b04ff0d8abe74fbaf7635966e903e9e978cec473bf88234f9fd",
+      "url": "https://raw.githubusercontent.com/UniversalRobots/Universal_Robots_ROS2_Description/6662e15f32c23c12ece57d0050aee9a716e4fc41/urdf/inc/ur_common.xacro",
+      "path": "urdf/inc/ur_common.xacro"
+    },
+    {
+      "sha256": "4ffc6086bb0118a5a8e4a3576ef41de878de946710799ea4835789063fa9c0bc",
+      "url": "https://raw.githubusercontent.com/UniversalRobots/Universal_Robots_ROS2_Description/6662e15f32c23c12ece57d0050aee9a716e4fc41/config/ur5e/default_kinematics.yaml",
+      "path": "config/ur5e/default_kinematics.yaml"
+    },
+    {
+      "sha256": "87e8adba0d4e40cc9a994e7ca2264671cc6b6c732649b675b553639cb275a16d",
+      "url": "https://raw.githubusercontent.com/UniversalRobots/Universal_Robots_ROS2_Description/6662e15f32c23c12ece57d0050aee9a716e4fc41/config/ur5e/visual_parameters.yaml",
+      "path": "config/ur5e/visual_parameters.yaml"
+    },
+    {
+      "sha256": "1e908454a0fb073761a0c675f708eb003ca7d5333a9e0863ef87fe40d9abb3c7",
+      "url": "https://raw.githubusercontent.com/UniversalRobots/Universal_Robots_ROS2_Description/6662e15f32c23c12ece57d0050aee9a716e4fc41/config/ur5e/joint_limits.yaml",
+      "path": "config/ur5e/joint_limits.yaml"
+    },
+    {
+      "sha256": "143077f9f6a8de5a99f78c2c2472801fb53cf240277ef661642f079b9acdfff8",
+      "url": "https://raw.githubusercontent.com/UniversalRobots/Universal_Robots_ROS2_Description/6662e15f32c23c12ece57d0050aee9a716e4fc41/LICENSE",
+      "path": "LICENSE"
+    },
+    {
+      "sha256": "627f8565e83a44102af73da8faadcb4d948bf24b4970d3dfae72dda8775ea750",
+      "url": "https://raw.githubusercontent.com/UniversalRobots/Universal_Robots_ROS2_Description/6662e15f32c23c12ece57d0050aee9a716e4fc41/README.md",
+      "path": "README.md"
+    },
+    {
+      "sha256": "c30e4d7228ef633dca2a02c26df2316741f6642cb6333e8289dba6e6d0b22819",
+      "url": "https://raw.githubusercontent.com/UniversalRobots/Universal_Robots_ROS2_Description/6662e15f32c23c12ece57d0050aee9a716e4fc41/meshes/ur5e/visual/base.dae",
+      "path": "meshes/ur5e/visual/base.dae"
+    },
+    {
+      "sha256": "c581bfa55b86061d9b99d315ed53817b6b693e6a500643bbf9bbb783322d585d",
+      "url": "https://raw.githubusercontent.com/UniversalRobots/Universal_Robots_ROS2_Description/6662e15f32c23c12ece57d0050aee9a716e4fc41/meshes/ur5e/visual/shoulder.dae",
+      "path": "meshes/ur5e/visual/shoulder.dae"
+    },
+    {
+      "sha256": "c040a05bb224f14cfab6aa6704d70cbb773ada940eca9a3e34e6ce486c4c4c29",
+      "url": "https://raw.githubusercontent.com/UniversalRobots/Universal_Robots_ROS2_Description/6662e15f32c23c12ece57d0050aee9a716e4fc41/meshes/ur5e/visual/upperarm.dae",
+      "path": "meshes/ur5e/visual/upperarm.dae"
+    },
+    {
+      "sha256": "04694bf57dac46e9b8bc7c30f2eec75a1bc762e1f1a879ea30c944f24cacbad8",
+      "url": "https://raw.githubusercontent.com/UniversalRobots/Universal_Robots_ROS2_Description/6662e15f32c23c12ece57d0050aee9a716e4fc41/meshes/ur5e/visual/forearm.dae",
+      "path": "meshes/ur5e/visual/forearm.dae"
+    },
+    {
+      "sha256": "a07a3d96d2540f9be12e4a07bcb8577d9f1e36005920c396a407804343a3b588",
+      "url": "https://raw.githubusercontent.com/UniversalRobots/Universal_Robots_ROS2_Description/6662e15f32c23c12ece57d0050aee9a716e4fc41/meshes/ur5e/visual/wrist1.dae",
+      "path": "meshes/ur5e/visual/wrist1.dae"
+    },
+    {
+      "sha256": "982fa42933c6f81629882ad7975e9ba5dac5d474a6b56694e233708376cf840e",
+      "url": "https://raw.githubusercontent.com/UniversalRobots/Universal_Robots_ROS2_Description/6662e15f32c23c12ece57d0050aee9a716e4fc41/meshes/ur5e/visual/wrist2.dae",
+      "path": "meshes/ur5e/visual/wrist2.dae"
+    },
+    {
+      "sha256": "7a7664ac4adcd53b0870fe6a2b8b975693d846dd4d07a5f44194c7d16f4890ba",
+      "url": "https://raw.githubusercontent.com/UniversalRobots/Universal_Robots_ROS2_Description/6662e15f32c23c12ece57d0050aee9a716e4fc41/meshes/ur5e/visual/wrist3.dae",
+      "path": "meshes/ur5e/visual/wrist3.dae"
+    }
+  ]
+}

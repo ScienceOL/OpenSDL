@@ -1,0 +1,351 @@
+{
+  "schemaVersion": 2,
+  "generator": {
+    "blenderVersion": "4.5.3",
+    "buildHash": "67807e1800cc",
+    "seed": 20261002,
+    "indirectSamples": 4096
+  },
+  "files": [
+    {
+      "path": "analysis_base.exr",
+      "sha256": "8eb11aafb96eb31c54e6f88e80a1366d12bf5e6dcf01d5ac7e9c7c80cb436f27",
+      "bytes": 423760
+    },
+    {
+      "path": "analysis_top.exr",
+      "sha256": "35b3fe9733dfc30b866222d765a6f8a7a15da2860586de4ff3add705e84050a1",
+      "bytes": 126995
+    },
+    {
+      "path": "ceiling_structure.exr",
+      "sha256": "185576b276da16ba0b83db4a6cc8a56e0473f46fe06fe37b3bf24cb1d7b7a34a",
+      "bytes": 54344
+    },
+    {
+      "path": "environment.exr",
+      "sha256": "54acc967a73e36fd6cf5263044001824e96c002bb1c264f8b64efeed0c1a90c7",
+      "bytes": 778749
+    },
+    {
+      "path": "floor.exr",
+      "sha256": "f1fb6d8a7e746ceca084dce9df05065b7e27131d864119616b9d8b0803ca6c56",
+      "bytes": 294716
+    },
+    {
+      "path": "kit.glb",
+      "sha256": "6fa8ee562fd0e6c65a149d490bef3d707e24d61c4c70e39bb8269dab8d19ac54",
+      "bytes": 4258112
+    },
+    {
+      "path": "loading_base.exr",
+      "sha256": "ce1ac811e0ea529e652fc9ed6584a48448b474b9905ebcc4dc3cf4228d75dfca",
+      "bytes": 403046
+    },
+    {
+      "path": "loading_top.exr",
+      "sha256": "7fc843fa26544ac4338cde5b07727186079250b131fa489e44dc69ed218c5509",
+      "bytes": 121928
+    },
+    {
+      "path": "preparation_base.exr",
+      "sha256": "3506943a6b85d98cdebe71a746ad8680a46661ddab55c3be64707d2eeb6360f8",
+      "bytes": 412272
+    },
+    {
+      "path": "preparation_top.exr",
+      "sha256": "cf6b804caf70ee909934506827843d5783f9d1878d45d5687bc35f097f405f0e",
+      "bytes": 124960
+    },
+    {
+      "path": "reaction_base.exr",
+      "sha256": "f83e61ca36c39073ee7f07f10561dcd1c8bc41330e1f1a061c9933e4ce9c02b9",
+      "bytes": 414877
+    },
+    {
+      "path": "reaction_top.exr",
+      "sha256": "e804c5fb366a0544f5698d4080f669042b58496be8766ff2bc89ae9a37b66674",
+      "bytes": 124069
+    },
+    {
+      "path": "rear_wall.exr",
+      "sha256": "91f04810b18db43aaf9829f565697653c3ad6f26ce55b4ae53d4a4bccc6a250c",
+      "bytes": 521819
+    },
+    {
+      "path": "side_wall.exr",
+      "sha256": "b4889c00d14f224731b3f684b94b2e422558083ada6c717ce9c7e43033387024",
+      "bytes": 484477
+    },
+    {
+      "path": "SOURCE.md",
+      "sha256": "f67ed7ab2ee5c864f2e8d60cb0fc96d76a5d0d7ba505b5c521fe01ddcfc455b6",
+      "bytes": 7979
+    }
+  ],
+  "groups": [
+    "loading_top",
+    "loading_base",
+    "preparation_top",
+    "preparation_base",
+    "reaction_top",
+    "reaction_base",
+    "analysis_top",
+    "analysis_base",
+    "support_top",
+    "support_base",
+    "glassware",
+    "rear_wall",
+    "side_wall",
+    "floor",
+    "ceiling_panel",
+    "ceiling_structure",
+    "exterior",
+    "instrument_heater",
+    "instrument_stirrer",
+    "instrument_probe",
+    "instrument_valve",
+    "instrument_generic",
+    "agv_body",
+    "agv_deck",
+    "agv_columns"
+  ],
+  "lightmaps": [
+    {
+      "material": "analysis_base__enamel",
+      "path": "analysis_base.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "analysis_base__rubber",
+      "path": "analysis_base.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "analysis_base__steel",
+      "path": "analysis_base.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "analysis_top__graphite",
+      "path": "analysis_top.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "ceiling_structure__enamel",
+      "path": "ceiling_structure.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "ceiling_structure__steel",
+      "path": "ceiling_structure.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "floor__floor",
+      "path": "floor.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "loading_base__enamel",
+      "path": "loading_base.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "loading_base__rubber",
+      "path": "loading_base.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "loading_base__steel",
+      "path": "loading_base.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "loading_top__graphite",
+      "path": "loading_top.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "preparation_base__enamel",
+      "path": "preparation_base.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "preparation_base__rubber",
+      "path": "preparation_base.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "preparation_base__steel",
+      "path": "preparation_base.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "preparation_top__graphite",
+      "path": "preparation_top.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "reaction_base__enamel",
+      "path": "reaction_base.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "reaction_base__rubber",
+      "path": "reaction_base.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "reaction_base__steel",
+      "path": "reaction_base.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "reaction_top__graphite",
+      "path": "reaction_top.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "rear_wall__enamel",
+      "path": "rear_wall.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "rear_wall__rubber",
+      "path": "rear_wall.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "rear_wall__steel",
+      "path": "rear_wall.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "rear_wall__wall",
+      "path": "rear_wall.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "side_wall__steel",
+      "path": "side_wall.exr",
+      "channel": 1,
+      "intensity": 1
+    },
+    {
+      "material": "side_wall__wall",
+      "path": "side_wall.exr",
+      "channel": 1,
+      "intensity": 1
+    }
+  ],
+  "environment": "environment.exr",
+  "bakeScene": {
+    "recipeSha256": "758189339475bbcec819b054c3202042a326bad8574e045f42c810f185476761",
+    "islandCenters": [
+      [-2.2, 0, -1.7],
+      [2.2, 0, -1.7],
+      [-2.2, 0, 1.7],
+      [2.2, 0, 1.7]
+    ],
+    "passes": { "direct": false, "indirect": true, "color": false },
+    "receiverVisibility": "all-static-roots",
+    "movingGeometry": "excluded",
+    "worldRadiance": 0,
+    "numericConvention": "three-linear-irradiance",
+    "diffuserDiffuse": false,
+    "lightSources": [
+      {
+        "name": "Recipe ceiling 0",
+        "energy": 2261.94677734375,
+        "spotBlend": 0.5542919039726257
+      },
+      {
+        "name": "Recipe ceiling 1",
+        "energy": 2261.94677734375,
+        "spotBlend": 0.5542919039726257
+      },
+      {
+        "name": "Recipe ceiling 2",
+        "energy": 2261.94677734375,
+        "spotBlend": 0.5542919039726257
+      },
+      {
+        "name": "Recipe ceiling 3",
+        "energy": 2261.94677734375,
+        "spotBlend": 0.5542919039726257
+      },
+      {
+        "name": "Recipe ceiling 4",
+        "energy": 2261.94677734375,
+        "spotBlend": 0.5542919039726257
+      },
+      {
+        "name": "Recipe ceiling 5",
+        "energy": 2261.94677734375,
+        "spotBlend": 0.5542919039726257
+      },
+      { "name": "Recipe window 6", "energy": 3.0 }
+    ],
+    "luminaires": [
+      {
+        "position": [-3.0, 3.2600000000000002, -2.35],
+        "target": [-3.0, 0, -2.35],
+        "fixturePosition": [-3.0, 3.3000000000000003, -2.35]
+      },
+      {
+        "position": [0.0, 3.2600000000000002, -2.35],
+        "target": [-0.9000000000000001, 0, -2.35],
+        "fixturePosition": [0.0, 3.3000000000000003, -2.35]
+      },
+      {
+        "position": [3.0, 3.2600000000000002, -2.35],
+        "target": [3.0, 0, -2.35],
+        "fixturePosition": [3.0, 3.3000000000000003, -2.35]
+      },
+      {
+        "position": [-3.0, 3.2600000000000002, 1.7499999999999996],
+        "target": [-3.0, 0, 1.7499999999999996],
+        "fixturePosition": [-3.0, 3.3000000000000003, 1.7499999999999996]
+      },
+      {
+        "position": [0.0, 3.2600000000000002, 1.7499999999999996],
+        "target": [-0.9000000000000001, 0, 1.7499999999999996],
+        "fixturePosition": [0.0, 3.3000000000000003, 1.7499999999999996]
+      },
+      {
+        "position": [3.0, 3.2600000000000002, 1.7499999999999996],
+        "target": [3.0, 0, 1.7499999999999996],
+        "fixturePosition": [3.0, 3.3000000000000003, 1.7499999999999996]
+      }
+    ],
+    "windowLight": {
+      "position": [0.0, 2.9952560975609757, -7.4],
+      "target": [0.0, -0.1399999999999999, -0.30000000000000027]
+    }
+  },
+  "metrics": { "defaultTriangles": 121416, "productionBytes": 8561126 }
+}
