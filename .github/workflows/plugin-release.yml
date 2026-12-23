@@ -77,7 +77,7 @@ jobs:
           retention-days: 7
 
   package:
-    name: Package (${{ matrix.platform }}-${{ matrix.arch }})
+    name: Package (${{ matrix.name }})
     needs:
       - client
     timeout-minutes: 30
@@ -85,25 +85,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - name: darwin
+            runner: macos-15
             platform: darwin
-            arch: arm64
-            rust_target: aarch64-apple-darwin
+            targets: "arm64:aarch64-apple-darwin x64:x86_64-apple-darwin"
+            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
             exe_suffix: ""
-          - runner: macos-15
-            platform: darwin
-            arch: x64
-            rust_target: x86_64-apple-darwin
-            exe_suffix: ""
-          - runner: ubuntu-22.04
+          - name: linux-x64
+            runner: ubuntu-22.04
             platform: linux
-            arch: x64
-            rust_target: x86_64-unknown-linux-gnu
+            targets: "x64:x86_64-unknown-linux-gnu"
+            rust_targets: x86_64-unknown-linux-gnu
             exe_suffix: ""
-          - runner: windows-2022
+          - name: windows-x64
+            runner: windows-2022
             platform: windows
-            arch: x64
-            rust_target: x86_64-pc-windows-msvc
+            targets: "x64:x86_64-pc-windows-msvc"
+            rust_targets: x86_64-pc-windows-msvc
             exe_suffix: ".exe"
     runs-on: ${{ matrix.runner }}
     steps:
@@ -112,10 +110,10 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.99.0
         with:
-          targets: ${{ matrix.rust_target }}
+          targets: ${{ matrix.rust_targets }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: opensdl-plugin-${{ matrix.platform }}-${{ matrix.arch }}
+          key: opensdl-plugin-${{ matrix.name }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -128,29 +126,36 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --release --locked --target "${{ matrix.rust_target }}" --package opensdl-provider --bin liyanlabs-plugin-opensdl
-          cargo build --release --locked --target "${{ matrix.rust_target }}" --package lab-cli --bin lab
+          for spec in ${{ matrix.targets }}; do
+            rust_target="${spec#*:}"
+            cargo build --release --locked --target "$rust_target" --package opensdl-provider --bin liyanlabs-plugin-opensdl
+            cargo build --release --locked --target "$rust_target" --package lab-cli --bin lab
+          done
       - name: Package and verify target archive
         shell: bash
         run: |
           set -euo pipefail
-          provider_bin="target/${{ matrix.rust_target }}/release/liyanlabs-plugin-opensdl${{ matrix.exe_suffix }}"
-          cli_bin="target/${{ matrix.rust_target }}/release/lab${{ matrix.exe_suffix }}"
           output_dir="${{ runner.temp }}/opensdl-package"
-          python liyanlabs-plugin/scripts/package.py package \
-            --provider-binary "$provider_bin" \
-            --cli-binary "$cli_bin" \
-            --platform "${{ matrix.platform }}" \
-            --arch "${{ matrix.arch }}" \
-            --revision "${{ github.sha }}" \
-            --client-root "${{ runner.temp }}/opensdl-client" \
-            --output "$output_dir"
-          python liyanlabs-plugin/scripts/package.py verify \
-            --plan "$output_dir/${{ matrix.platform }}-${{ matrix.arch }}.plan.json"
+          for spec in ${{ matrix.targets }}; do
+            arch="${spec%%:*}"
+            rust_target="${spec#*:}"
+            provider_bin="target/${rust_target}/release/liyanlabs-plugin-opensdl${{ matrix.exe_suffix }}"
+            cli_bin="target/${rust_target}/release/lab${{ matrix.exe_suffix }}"
+            python liyanlabs-plugin/scripts/package.py package \
+              --provider-binary "$provider_bin" \
+              --cli-binary "$cli_bin" \
+              --platform "${{ matrix.platform }}" \
+              --arch "$arch" \
+              --revision "${{ github.sha }}" \
+              --client-root "${{ runner.temp }}/opensdl-client" \
+              --output "$output_dir"
+            python liyanlabs-plugin/scripts/package.py verify \
+              --plan "$output_dir/${{ matrix.platform }}-${arch}.plan.json"
+          done
       - name: Upload target package artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: opensdl-plugin-target-${{ matrix.platform }}-${{ matrix.arch }}
+          name: opensdl-plugin-target-${{ matrix.name }}
           path: ${{ runner.temp }}/opensdl-package
           if-no-files-found: error
           retention-days: 7
@@ -193,19 +198,104 @@ jobs:
         run: |
           set -euo pipefail
           python - <<'PY'
+          import datetime
           import hashlib
+          import hmac
           import json
           import os
           from pathlib import Path
-          import subprocess
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          import xml.etree.ElementTree as ET
 
-          access_key = os.environ["RUSTFS_RELEASE_ACCESS_KEY"]
-          secret_key = os.environ["RUSTFS_RELEASE_SECRET_KEY"]
+          access_key = os.environ["RUSTFS_RELEASE_ACCESS_KEY"].strip()
+          secret_key = os.environ["RUSTFS_RELEASE_SECRET_KEY"].strip()
           if not access_key or not secret_key:
               raise SystemExit("missing release storage credentials")
           release_dir = Path(os.environ["RELEASE_DIR"])
           base_url = os.environ["RELEASE_BASE_URL"].rstrip("/")
-          curl_config = "user = " + json.dumps(f"{access_key}:{secret_key}") + "\n"
+
+          class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  raise urllib.error.HTTPError(req.full_url, code, f"unexpected redirect ({code})", headers, fp)
+
+          opener = urllib.request.build_opener(NoRedirectHandler())
+
+          def s3_error_code(body):
+              try:
+                  root = ET.fromstring(body)
+                  node = root.find("Code")
+                  if node is not None and node.text:
+                      return node.text.strip()
+              except ET.ParseError:
+                  pass
+              return ""
+
+          def sigv4_request(method, url, body=b"", extra_headers=None, timeout=120):
+              parsed = urllib.parse.urlsplit(url)
+              if parsed.scheme != "https" or not parsed.netloc:
+                  raise SystemExit(f"invalid release storage URL: {url}")
+              now = datetime.datetime.now(datetime.timezone.utc)
+              amz_date = now.strftime("%Y%m%dT%H%M%SZ")
+              date_stamp = now.strftime("%Y%m%d")
+              region = "us-east-1"
+              service = "s3"
+              payload_hash = hashlib.sha256(body).hexdigest()
+              headers = {
+                  "host": parsed.netloc,
+                  "x-amz-content-sha256": payload_hash,
+                  "x-amz-date": amz_date,
+              }
+              for header_name, header_value in (extra_headers or {}).items():
+                  headers[header_name.lower()] = header_value.strip()
+              signed_keys = sorted(headers.keys())
+              canonical_headers = "".join(f"{key}:{headers[key]}\n" for key in signed_keys)
+              signed_headers = ";".join(signed_keys)
+              canonical_request = f"{method}\n{parsed.path}\n{parsed.query}\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
+              credential_scope = f"{date_stamp}/{region}/{service}/aws4_request"
+              string_to_sign = f"AWS4-HMAC-SHA256\n{amz_date}\n{credential_scope}\n{hashlib.sha256(canonical_request.encode('utf-8')).hexdigest()}"
+
+              def sign_part(key, message):
+                  return hmac.new(key, message.encode("utf-8"), hashlib.sha256).digest()
+
+              signing_key = sign_part(
+                  sign_part(
+                      sign_part(sign_part(("AWS4" + secret_key).encode("utf-8"), date_stamp), region),
+                      service,
+                  ),
+                  "aws4_request",
+              )
+              signature = hmac.new(signing_key, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+              request_headers = {
+                  **headers,
+                  "authorization": f"AWS4-HMAC-SHA256 Credential={access_key}/{credential_scope}, SignedHeaders={signed_headers}, Signature={signature}",
+              }
+              request = urllib.request.Request(
+                  url,
+                  data=body if method == "PUT" else None,
+                  method=method,
+                  headers=request_headers,
+              )
+              for attempt in range(1, 4):
+                  try:
+                      with opener.open(request, timeout=timeout) as response:
+                          response_headers = {key.lower(): value for key, value in response.headers.items()}
+                          return response.status, response_headers, ""
+                  except urllib.error.HTTPError as err:
+                      error_body = err.read(4096)
+                      response_headers = {key.lower(): value for key, value in err.headers.items()} if err.headers else {}
+                      if 500 <= err.code < 600 and attempt < 3:
+                          time.sleep(attempt * 3)
+                          continue
+                      return err.code, response_headers, s3_error_code(error_body)
+                  except urllib.error.URLError:
+                      if attempt < 3:
+                          time.sleep(attempt * 3)
+                          continue
+                      raise
+
           uploaded = set()
           for plan_path in sorted(release_dir.glob("*.plan.json")):
               plan = json.loads(plan_path.read_bytes())
@@ -223,94 +313,30 @@ jobs:
                   if len(raw_bytes) != expected_size or actual_sha != expected_sha:
                       raise SystemExit(f"digest or size mismatch before upload: {rel_path}")
                   destination_url = f"{base_url}/{rel_path}"
-                  result = subprocess.run(
-                      [
-                          "curl",
-                          "--disable",
-                          "--config",
-                          "-",
-                          "--aws-sigv4",
-                          "aws:amz:us-east-1:s3",
-                          "--silent",
-                          "--show-error",
-                          "--proto",
-                          "=https",
-                          "--connect-timeout",
-                          "10",
-                          "--max-time",
-                          "120",
-                          "--retry",
-                          "2",
-                          "--retry-max-time",
-                          "300",
-                          "--output",
-                          "/dev/null",
-                          "--write-out",
-                          "%{http_code}",
-                          "--header",
-                          "If-None-Match: *",
-                          "--header",
-                          f"x-amz-content-sha256: {expected_sha}",
-                          "--header",
-                          f"x-amz-meta-sha256: {expected_sha}",
-                          "--upload-file",
-                          str(local_file),
-                          destination_url,
-                      ],
-                      input=curl_config,
-                      text=True,
-                      capture_output=True,
-                      check=True,
+                  status_code, _, error_code = sigv4_request(
+                      "PUT",
+                      destination_url,
+                      body=raw_bytes,
+                      extra_headers={
+                          "If-None-Match": "*",
+                          "x-amz-meta-sha256": expected_sha,
+                      },
+                      timeout=120,
                   )
-                  status_code = result.stdout.strip()
-                  if status_code in {"409", "412"}:
-                      head_result = subprocess.run(
-                          [
-                              "curl",
-                              "--disable",
-                              "--config",
-                              "-",
-                              "--aws-sigv4",
-                              "aws:amz:us-east-1:s3",
-                              "--silent",
-                              "--show-error",
-                              "--proto",
-                              "=https",
-                              "--connect-timeout",
-                              "10",
-                              "--max-time",
-                              "60",
-                              "--head",
-                              "--dump-header",
-                              "-",
-                              "--output",
-                              "/dev/null",
-                              destination_url,
-                          ],
-                          input=curl_config,
-                          text=True,
-                          capture_output=True,
-                          check=True,
-                      )
-                      headers = {}
-                      status_line = ""
-                      for raw_line in head_result.stdout.splitlines():
-                          stripped = raw_line.strip()
-                          if stripped.startswith("HTTP/"):
-                              status_line = stripped
-                          elif ":" in stripped:
-                              header_name, header_value = stripped.split(":", 1)
-                              headers[header_name.strip().lower()] = header_value.strip()
-                      if " 200" not in status_line:
-                          raise SystemExit(f"HEAD verification failed for existing object {rel_path}: {status_line}")
+                  if status_code in {409, 412}:
+                      head_status, headers, head_error = sigv4_request("HEAD", destination_url, timeout=60)
+                      if head_status != 200:
+                          detail = f" ({head_error})" if head_error else ""
+                          raise SystemExit(f"HEAD verification failed for existing object {rel_path}: HTTP {head_status}{detail}")
                       remote_size = headers.get("content-length")
                       remote_sha = headers.get("x-amz-meta-sha256")
                       if remote_size != str(expected_size) or remote_sha != expected_sha:
                           raise SystemExit(
                               f"existing object mismatch for {rel_path}: size={remote_size} (want {expected_size}), sha={remote_sha} (want {expected_sha})"
                           )
-                  elif status_code not in {"200", "201", "204"}:
-                      raise SystemExit(f"upload failed for {rel_path}: HTTP {status_code}")
+                  elif status_code not in {200, 201, 204}:
+                      detail = f" ({error_code})" if error_code else ""
+                      raise SystemExit(f"upload failed for {rel_path}: HTTP {status_code}{detail}")
                   uploaded.add(rel_path)
           print(f"uploaded {len(uploaded)} immutable release objects")
           PY
