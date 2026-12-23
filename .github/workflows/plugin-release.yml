@@ -85,12 +85,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-14
+          - runner: macos-15
             platform: darwin
             arch: arm64
             rust_target: aarch64-apple-darwin
             exe_suffix: ""
-          - runner: macos-14
+          - runner: macos-15
             platform: darwin
             arch: x64
             rust_target: x86_64-apple-darwin
