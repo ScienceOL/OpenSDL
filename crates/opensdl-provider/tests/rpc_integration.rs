@@ -517,6 +517,16 @@ async fn tools_list_matches_canonical_tools_json_and_all_handlers_registered() {
             declared.read_only
         );
     }
+    let camera_publish = disk_doc
+        .tools
+        .iter()
+        .find(|tool| tool.name == "camera.publish")
+        .expect("camera.publish declared");
+    assert!(camera_publish.read_only);
+    assert_eq!(camera_publish.visibility.as_deref(), Some("internal"));
+    assert_eq!(camera_publish.team_role.as_deref(), Some("viewer"));
+    assert_eq!(camera_publish.effect_class.as_deref(), Some("read"));
+    assert_eq!(camera_publish.confirmation.as_deref(), Some("never"));
 
     send_frame(
         &mut host_write,

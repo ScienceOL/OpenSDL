@@ -365,11 +365,11 @@
     {
       "name": "camera.publish",
       "description": "Start an authenticated RTMPS PublishMedia camera stream for an active host-issued media grant.",
-      "readOnly": false,
+      "readOnly": true,
       "idempotent": false,
       "visibility": "internal",
       "teamRole": "viewer",
-      "effectClass": "local_reversible",
+      "effectClass": "read",
       "confirmation": "never",
       "timeoutSeconds": 30,
       "inputSchema": {

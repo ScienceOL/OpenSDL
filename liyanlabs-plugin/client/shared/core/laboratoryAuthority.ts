@@ -27,6 +27,13 @@ export function laboratoryInstallationDenied(error: unknown) {
   return status === 401 || status === 403 || status === 404 || status === 410;
 }
 
+function mediaOfferInstallationDenied(error: unknown) {
+  const status = laboratoryHttpStatus(error);
+  if (status === 401 || status === 404 || status === 410) return true;
+  const { failure } = pluginClientFailure("laboratory", error);
+  return failure?.phase === "installation";
+}
+
 export function laboratoryAccessDenied(
   error: unknown,
   target: "laboratory" | "simulation" = "laboratory",
@@ -243,7 +250,7 @@ export function laboratoryAuthority(context: Context): Authority {
           if (
             !options?.signal?.aborted &&
             started === generation &&
-            laboratoryAccessDenied(error, "laboratory")
+            mediaOfferInstallationDenied(error)
           ) {
             setDenied(true);
           }
